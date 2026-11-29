@@ -187,3 +187,29 @@ def get_result(s: Scenario, kind: str, sub: str = "") -> tuple[Any | None, bool,
     if not entry:
         return None, False, None
     return entry["data"], entry["fingerprint"] == fingerprint(s, kind), entry["computed_at"]
+
+
+# ------------------------------------------------------------------ setup wizard flags
+
+WIZARD_SEEN = "wizard_seen"
+
+
+def wizard_seen() -> bool:
+    """Has this user already been offered the welcome wizard (session, or profile setting when persisted)?"""
+    ss = st.session_state
+    if ss.get(WIZARD_SEEN):
+        return True
+    u = auth.current_user()
+    if u.persisted:
+        try:
+            seen = bool(auth.database().get_setting(u.id, WIZARD_SEEN, False))
+        except sqlite3.Error:
+            seen = False
+        ss[WIZARD_SEEN] = seen
+        return seen
+    return False
+
+
+def mark_wizard_seen() -> None:
+    st.session_state[WIZARD_SEEN] = True
+    _persist(lambda db, uid: db.set_setting(uid, WIZARD_SEEN, True))

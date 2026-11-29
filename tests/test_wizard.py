@@ -1,0 +1,132 @@
+"""Setup wizard: answer -> scenario translation and an end-to-end AppTest walk-through."""
+
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from core.models import FireMode, RetirementRule
+from services import wizard as wz
+from services.scenarios import default_scenarios
+
+APP = str(Path(__file__).resolve().parents[1] / "app.py")
+
+
+@pytest.fixture
+def base():
+    return default_scenarios()[0]
+
+
+def test_quick_mode_skips_detail_steps():
+    keys = [s.key for s in wz.steps_for(wz.WizardDraft(mode="quick"))]
+    assert "konta" not in keys and "wydarzenia" not in keys
+    full = wz.WizardDraft(mode="full")
+    assert "konta" not in [s.key for s in wz.steps_for(full)], "accounts step only when something is owned"
+    full.owned = ["ike"]
+    assert [s.key for s in wz.steps_for(full)] == [s.key for s in wz.STEPS]
+
+
+def test_build_scenario_maps_plain_answers(base):
+    d = wz.WizardDraft(age=35, fire_age=52, income=12_000, expenses=7_000, invest_total=3_000, savings=80_000,
+                       retire_spending=6_500, pension=2_000, fire_mode=FireMode.LEAN, stop_when_ready=True)
+    s = wz.build_scenario(d, base)
+    p = s.profile
+    assert (p.current_age, p.fire_age, p.initial_capital, p.monthly_contribution) == (35, 52, 80_000, 3_000)
+    assert p.retirement_monthly_expenses == 6_500 and s.fire.mode == FireMode.LEAN
+    assert s.fire.retirement_rule == RetirementRule.WHEN_TARGET_REACHED
+    assert s.fire.incomes[0].monthly_amount == 2_000
+    assert not s.household.enabled, "quick single-person plan needs no household module"
+
+
+def test_account_contributions_come_out_of_the_monthly_total(base):
+    d = wz.WizardDraft(mode="full", invest_total=2_000, owned=["ike", "ppk"])
+    wz.sync_accounts(d)
+    ike = next(a for a in d.accounts if a.kind == "ike")
+    ike.monthly_own = 1_200
+    ppk = next(a for a in d.accounts if a.kind == "ppk")
+    s = wz.build_scenario(d, base)
+    assert s.household.enabled and {a.kind for a in s.household.accounts} == {"ike", "ppk"}
+    assert s.profile.monthly_contribution == pytest.approx(2_000 - 1_200 - ppk.monthly_own)
+    d.owned = ["ppk"]  # unticking a type removes its accounts from the plan
+    assert {a.kind for a in wz.build_scenario(d, base).household.accounts} == {"ppk"}
+
+
+def test_risk_questionnaire_and_presets(base):
+    d = wz.WizardDraft(age=30, fire_age=55)
+    assert wz.suggested_profile(d) is None
+    d.risk_answers = {"drop": 0, "priority": 3, "experience": 3, "cushion": 3}
+    assert wz.suggested_profile(d) == "zrownowazony", "panic sellers are capped at balanced"
+    d.risk_answers = {"drop": 3, "priority": 3, "experience": 3, "cushion": 3}
+    assert wz.suggested_profile(d) == "dynamiczny"
+    for key in wz.RISK_PROFILES:
+        for source in ("demo", "yfinance"):
+            w = wz.preset_portfolio(key, source)
+            assert sum(w.values()) == pytest.approx(1.0) and len(w) >= 4
+    s = wz.build_scenario(d, base)
+    assert s.portfolio.assets == list(wz.preset_portfolio("dynamiczny", "demo"))
+
+
+def test_events_from_templates(base):
+    d = wz.WizardDraft(mode="full", age=30)
+    wz.sync_events(d, ["child", "inheritance"])
+    child = next(e for e in d.events if e.template == "child")
+    assert child.recurring and child.end_age == child.age + 19
+    s = wz.build_scenario(d, base)
+    assert {e.category for e in s.profile.events} == {"inflow", "outflow"}
+    wz.sync_events(d, ["inheritance"])
+    assert [e.template for e in d.events] == ["inheritance"]
+
+
+def test_validation_blocks_impossible_ages():
+    d = wz.WizardDraft(age=50, fire_age=45)
+    assert [i.step for i in wz.blocking(d)] == ["cel"]
+    d = wz.WizardDraft(income=5_000, expenses=4_500, invest_total=1_000)
+    assert any(i.step == "budzet" and i.level == "warning" for i in wz.issues(d))
+
+
+def test_round_trip_from_existing_scenario():
+    family = default_scenarios()[3]
+    d = wz.draft_from_scenario(family)
+    assert d.mode == "full" and d.with_partner and {"ike", "ikze", "ppk", "metals", "rental"} <= set(d.owned)
+    s = wz.build_scenario(d, family)
+    assert s.id == family.id and len(s.household.accounts) == len(family.household.accounts)
+    assert s.profile.monthly_contribution == pytest.approx(family.profile.monthly_contribution)
+    assert s.portfolio.assets == family.portfolio.assets, "keep the current portfolio unless a profile is chosen"
+
+
+def test_quick_projection_runs_offline(base):
+    p = wz.quick_projection(wz.WizardDraft(invest_total=4_000, income=12_000), base)
+    assert p.target.capital > 0 and p.fire_age is not None
+
+
+def _click(at: AppTest, label: str) -> AppTest:
+    btn = next(b for b in at.button if b.label == label or b.label.startswith(label))
+    btn.click()
+    return at.run()
+
+
+def test_wizard_walkthrough_saves_a_new_scenario():
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["wizard_seen"] = True
+    at.run()
+    at.switch_page("views/wizard.py").run()
+    assert not at.exception
+    n_before = len(at.session_state["scenarios"])
+    at.session_state["wizard"] = {"draft": wz.WizardDraft(mode="full", owned=["ike"], goal="how_much"), "step": "o-tobie",
+                                  "visited": {"o-tobie"}, "result": None}
+    at.run()
+    for _ in range(len(wz.STEPS)):
+        if not any(b.label.startswith("Dalej") for b in at.button):
+            break
+        _click(at, "Dalej")
+        assert not at.exception, [e.message for e in at.exception]
+    assert at.session_state["wizard"]["step"] == "podsumowanie"
+    labels = [m.label for m in at.metric]
+    assert "Potrzebujesz zgromadzić" in labels and any(lbl.startswith("Aby zdążyć") for lbl in labels)
+    at.toggle(key="ui_wz_mc").set_value(False)
+    _click(at, "Zapisz mój plan")
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(at.session_state["scenarios"]) == n_before + 1
+    result = at.session_state["wizard"]["result"]
+    assert result["scenario_id"] == at.session_state["active_scenario_id"]
+    assert "Potrzebny kapitał" in [m.label for m in at.metric]

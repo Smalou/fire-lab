@@ -26,7 +26,7 @@ st.set_page_config(
     page_title="FIRE Lab – od akumulacji do niezależności finansowej",
     page_icon=":material/local_fire_department:",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
     menu_items={"About": "FIRE Lab – akademicka aplikacja do analizy strategii FIRE (Zarządzanie portfelem)."},
 )
 
@@ -42,6 +42,7 @@ if qp_name:
 pages = {
     "Przegląd": [
         st.Page("views/command_center.py", title="Centrum dowodzenia", icon=ICONS["home"], default=True),
+        st.Page("views/wizard.py", title="Kreator konfiguracji", icon=ICONS["wizard"], url_path="kreator"),
     ],
     "Planowanie": [
         st.Page("views/planner.py", title="Planer FIRE", icon=ICONS["planner"], url_path="planer"),

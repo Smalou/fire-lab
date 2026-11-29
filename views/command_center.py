@@ -11,6 +11,7 @@ from components.charts import accumulation_chart, allocation_donut, class_alloca
 from components.formatting import fmt_age, fmt_money, fmt_num, fmt_pct, years_pl
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header
+from components.wizard_ui import first_run_banner
 from components.theme import ICONS, ORANGE, TEAL, hex_to_rgba
 from core import portfolio as pf
 from core.fire import MODE_LABELS
@@ -21,6 +22,7 @@ from services.reports import build_markdown, markdown_to_html
 state.init()
 s = state.active()
 page_header(f"Centrum dowodzenia · {s.name}", s.description or "Podsumowanie aktualnego scenariusza inwestora.")
+first_run_banner()
 ctx = analytics.get_context(s)
 data_badge(ctx)
 if not context_guard(ctx):
