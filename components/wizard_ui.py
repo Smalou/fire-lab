@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 import streamlit as st
 
+from components import illustrations as il
 from components.formatting import fmt_money
 from services import state
 from services import wizard as wz
@@ -74,6 +75,9 @@ def explain(text: str, label: str = "Co to znaczy?") -> None:
 def welcome_dialog() -> None:
     state.mark_wizard_seen()
     s = state.active()
+    il.show(il.life_journey())
+    st.caption("**FIRE** to moment, w którym Twoje inwestycje pokrywają wydatki, a praca staje się wyborem. "
+               "Sprawdzimy, kiedy możesz go osiągnąć.")
     st.markdown(
         "Przeprowadzę Cię przez plan **krok po kroku**, prostymi pytaniami. Nie musisz znać się na finansach – "
         "przy każdym pytaniu jest podpowiedź, a jeśli czegoś nie wiesz, zostaw typową wartość."

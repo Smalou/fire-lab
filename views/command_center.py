@@ -7,6 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from components import illustrations as il
 from components.charts import accumulation_chart, allocation_donut, class_allocation
 from components.formatting import fmt_age, fmt_money, fmt_num, fmt_pct, years_pl
 from components.kpi import kpi
@@ -83,6 +84,21 @@ with r3[1]:
         chart=list(np.round(ctx.stats["hist_monthly"][-24:] * 100, 2)), help="Roczne odchylenie standardowe. Miniwykres: ostatnie 24 stopy miesięczne (%).")
 with r3[2]:
     kpi("Realna stopa netto", fmt_pct(ctx.stats["geometric_real_net"], 2), help="Geometryczna, po inflacji i kosztach portfela.")
+
+# ------------------------------------------------------------------ FIRE idea, drawn for this plan
+with st.container(border=True):
+    fire_shown = proj.fire_age if proj.fire_age is not None else s.profile.fire_age
+    st.markdown("**:material/route: Twoja droga do FIRE**",
+                help="Oś wieku w skali Twojego planu. Punkt FIRE to prognozowany wiek osiągnięcia celu "
+                     "(albo wiek docelowy, jeśli cel jest poza horyzontem).")
+    il.show(il.life_journey(s.profile.current_age, fire_shown, s.profile.life_horizon_age, progress,
+                            fire_label="FIRE" if proj.fire_age is not None else "cel"))
+    with st.expander("Jak działa FIRE – w obrazkach", icon=":material/lightbulb:"):
+        income = s.profile.monthly_net_income
+        il.fire_explainer(monthly_spend=s.profile.retirement_monthly_expenses, swr=s.fire.swr,
+                          savings_rate=(s.profile.monthly_contribution / income) if income > 0 else None,
+                          real_return=min(max(float(ctx.stats["geometric_real_net"]), 0.0), 0.10), selected=s.fire.mode,
+                          with_journey=False, barista_income=s.fire.barista_monthly_income)
 
 if mc is None or not mc_fresh:
     with st.container(border=True, horizontal=True, vertical_alignment="center"):

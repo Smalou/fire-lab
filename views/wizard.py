@@ -7,6 +7,7 @@ import uuid
 import streamlit as st
 from pydantic import ValidationError
 
+from components import illustrations as il
 from components import wizard_ui as ui
 from components.charts import accumulation_chart
 from components.formatting import fmt_age, fmt_money, fmt_pct, nearest, years_pl
@@ -30,6 +31,9 @@ if w is None:
         )
         if st.button("Zaczynamy", type="primary", icon=":material/arrow_forward:", icon_position="right", key="ui_wz_hero"):
             ui.welcome_dialog()
+    st.markdown("#### :material/local_fire_department: Czym jest FIRE? Pięć obrazków zamiast wykładu")
+    with st.container(border=True):
+        il.fire_explainer()
     if not state.wizard_seen():
         ui.welcome_dialog()
     st.stop()
@@ -165,9 +169,12 @@ def step_budget() -> None:
     rate = d.savings_rate
     label, color = wz.savings_rate_label(rate)
     st.progress(min(rate, 1.0), text=f"Odkładasz **{fmt_pct(rate, 0)}** dochodu · :{color}-badge[{label}]")
-    ui.explain("**Stopa oszczędności** to część dochodu, którą odkładasz. To najważniejsza liczba w planie FIRE: "
-               "przy 10% droga do niezależności trwa zwykle ponad 40 lat, przy 50% – ok. 17 lat.",
-               "Dlaczego to takie ważne?")
+    with st.expander("Dlaczego to takie ważne?", icon=":material/help:"):
+        st.markdown("**Stopa oszczędności** to część dochodu, którą odkładasz. To najważniejsza liczba w planie FIRE: "
+                    "przy 10% droga do niezależności trwa zwykle ponad 40 lat, przy 50% – ok. 17 lat.")
+        il.show(il.savings_rate_curve(rate if 0 < rate < 1 else None, swr=d.swr))
+        st.caption(f"Uproszczenie: start od zera, 5% realnego zwrotu rocznie, wypłaty {fmt_pct(d.swr, 1)} i takie same wydatki "
+                   "przed i po FIRE. Dokładny wynik dla Ciebie widać w podglądzie po prawej.")
 
 
 def step_assets() -> None:
@@ -258,6 +265,7 @@ def step_goal() -> None:
     mode = ui.bind(st.segmented_control, "Jakie FIRE Cię interesuje?", d, "fire_mode", options=list(wz.MODE_INFO), required=True,
                    format_func=lambda m: f"{wz.MODE_INFO[m][0]}")
     name, icon, blurb = wz.MODE_INFO[mode]
+    il.show(il.fire_types(mode, d.swr, d.retire_spending or d.expenses or 6_000.0, d.barista_income))
     st.info(f"**{name}.** {blurb}", icon=icon)
 
     c1, c2 = st.columns(2)
@@ -293,15 +301,24 @@ def step_goal() -> None:
                 format="%.0f")
         ui.bind(c2.number_input, "Od Twojego wieku…", d, "partner_pension_age", min_value=40, max_value=80, step=1,
                 help="Wiek liczony według Twojego wieku, nie partnera.")
-    ui.explain(f"**Ile trzeba zebrać?** Prosta reguła: roczne wydatki ÷ {fmt_pct(d.swr, 1)}. Np. 6 000 zł miesięcznie = "
-               f"72 000 zł rocznie, więc cel to {fmt_money(72_000 / d.swr)}. Z takiego portfela możesz co roku wypłacać ok. "
-               f"{fmt_pct(d.swr, 0)} (z korektą o inflację) i z dużym prawdopodobieństwem pieniądze wystarczą na ok. 30 lat. "
-               "Emerytura z ZUS zmniejsza to, co musi wypłacać portfel.", "Skąd wiadomo, ile trzeba zebrać?")
+    with st.expander("Skąd wiadomo, ile trzeba zebrać?", icon=":material/help:"):
+        il.show(il.rule_of_thumb(d.retire_spending or 6_000.0, d.swr))
+        spend = d.retire_spending or 6_000.0
+        st.markdown(f"**Ile trzeba zebrać?** Prosta reguła: roczne wydatki ÷ {fmt_pct(d.swr, 1)}. U Ciebie {fmt_money(spend)} "
+                    f"miesięcznie = {fmt_money(12 * spend)} rocznie, więc cel to {fmt_money(12 * spend / d.swr)}. Z takiego portfela "
+                    f"możesz co roku wypłacać ok. {fmt_pct(d.swr, 1)} (z korektą o inflację) i z dużym prawdopodobieństwem "
+                    "pieniądze wystarczą na ok. 30 lat. Emerytura z ZUS zmniejsza to, co musi wypłacać portfel.")
 
 
 def step_risk() -> None:
     st.subheader("Ryzyko i portfel", anchor=False)
     st.caption("Cztery pytania pomogą dobrać portfel, z którym będziesz spać spokojnie. Nie ma złych odpowiedzi.")
+    with st.expander("Po co w ogóle inwestować, zamiast trzymać na koncie?", icon=":material/help:"):
+        monthly = d.invest_total if d.invest_total >= 100 else 1_000.0
+        il.show(il.snowball(monthly))
+        st.caption(f"Procent składany: zyski zarabiają kolejne zyski. Przykład dla {fmt_money(monthly)} miesięcznie i 5% rocznie "
+                   "ponad inflację (założenie ilustracyjne, nie prognoza). Wahania po drodze są ceną za ten wzrost, "
+                   "dlatego poniżej dobieramy portfel do Twojej odporności na spadki.")
     for q, text, answers in wz.RISK_QUESTIONS:
         key = f"{ui.PREFIX}risk_{q}"
         if key not in st.session_state:
