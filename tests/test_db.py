@@ -68,7 +68,7 @@ def test_scenarios_roundtrip_order_and_isolation(db):
     assert again[0].profile.monthly_contribution == 9_999
     assert persistence.load_scenarios(db, b.id).scenarios[0].profile.monthly_contribution == sc[0].profile.monthly_contribution
     assert db.delete_scenario(a.id, sc[1].id) and not db.delete_scenario(a.id, sc[1].id)
-    assert len(db.list_scenarios(a.id)) == 2
+    assert len(db.list_scenarios(a.id)) == len(sc) - 1
 
 
 def test_broken_or_newer_scenarios_are_reported_not_fatal(db):
@@ -113,3 +113,14 @@ def test_datasets_dedupe_and_cascade_delete(db):
 def test_slugify_polish():
     assert slugify("Łukasz – Plan Główny!") == "lukasz-plan-glowny"
     assert slugify("   ") == "profil"
+
+
+def test_v1_scenario_without_household_upgrades_to_current_schema():
+    from core.models import SCHEMA_VERSION, Scenario
+
+    data = default_scenarios()[0].model_dump(mode="json")
+    data.pop("household")
+    data["schema_version"] = 1
+    up = persistence.upgrade(data)
+    s = Scenario.model_validate(up)
+    assert up["schema_version"] == SCHEMA_VERSION and not s.household.enabled

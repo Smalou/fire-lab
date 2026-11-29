@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from services.scenarios import default_scenarios
+
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 
 
@@ -21,16 +23,20 @@ def _new_session(page: str = "views/scenarios.py") -> AppTest:
     return at
 
 
+DEFAULT_NAMES = [s.name for s in default_scenarios()]
+N_DEFAULT = len(DEFAULT_NAMES)
+
+
 def _names(at: AppTest) -> list[str]:
     return [s.name for s in at.session_state["scenarios"].values()]
 
 
 def test_scenarios_persist_across_sessions(fresh_db):
     at = _new_session()
-    assert _names(at) == ["Zrównoważony", "Agresywny", "Konserwatywny"]
+    assert _names(at) == DEFAULT_NAMES
     next(b for b in at.button if b.label == "Klonuj").click()
     at.run()
-    assert len(_names(at)) == 4
+    assert len(_names(at)) == N_DEFAULT + 1
     at.selectbox(key="ui_sc_pick").set_value(list(at.session_state["scenarios"])[2]).run()
     next(b for b in at.button if b.label == "Ustaw jako aktywny").click()
     at.run()
@@ -58,8 +64,8 @@ def test_local_profiles_are_isolated(fresh_db):
     at.run()
     next(b for b in at.button if b.label == "Klonuj").click()
     at.run()
-    assert len(db.list_scenarios(other.id)) == 4
-    assert len(db.list_scenarios(default_id)) == 3
+    assert len(db.list_scenarios(other.id)) == N_DEFAULT + 1
+    assert len(db.list_scenarios(default_id)) == N_DEFAULT
 
 
 def test_google_mode_guest_sees_login_and_nothing_is_saved(fresh_db):
@@ -99,7 +105,7 @@ def test_google_user_gets_persistent_profile(fresh_db, monkeypatch):
     assert any(b.label == "Wyloguj" for b in at.sidebar.button)
     users = _database(str(fresh_db)).list_users("google")
     assert [(u.subject, u.email) for u in users] == [("g-123", "ala@example.com")]
-    assert len(_database(str(fresh_db)).list_scenarios(users[0].id)) == 3
+    assert len(_database(str(fresh_db)).list_scenarios(users[0].id)) == N_DEFAULT
 
 
 def test_google_allow_list_blocks_other_accounts(fresh_db, monkeypatch):
