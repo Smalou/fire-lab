@@ -207,6 +207,8 @@ def render_sidebar() -> None:
         for w in st.session_state.get(state.LOAD_WARNINGS, []):
             st.warning(w, icon=":material/warning:")
         ids = list(sc)
+        if st.session_state.get("ui_active_scenario") != s.id:  # active scenario changed elsewhere (e.g. the wizard)
+            st.session_state["ui_active_scenario"] = s.id
         st.selectbox("Aktywny scenariusz", ids, index=ids.index(s.id), format_func=lambda i: sc[i].name,
                      key="ui_active_scenario", on_change=_on_scenario_change,
                      help="Wszystkie strony korzystają z jednego, wspólnego scenariusza.")
@@ -223,6 +225,9 @@ def render_sidebar() -> None:
                 st.toast("Wyczyszczono cache danych – zostaną pobrane ponownie.", icon=ICONS["refresh"])
         if st.session_state.get("data_refreshed_at") is not None:
             st.caption(f"Ostatnie ręczne odświeżenie: {fmt_datetime(st.session_state['data_refreshed_at'])}")
+        from components.wizard_ui import sidebar_nudge
+
+        sidebar_nudge()
         st.divider()
         if state.user().persisted:
             st.caption(":material/cloud_done: Scenariusze i ustawienia zapisują się automatycznie w bazie danych Twojego profilu.")

@@ -59,6 +59,7 @@ Gdy historia danych jest za krótka, aplikacja to zgłasza, proponuje krótszy o
 ## Strony
 
 1. **Centrum dowodzenia:** kluczowe wskaźniki, ścieżka akumulacji, struktura portfela, czynniki ryzyka i raport (Markdown/HTML).
+1. **Kreator konfiguracji:** prowadzi osobę bez wiedzy finansowej przez wszystkie ustawienia prostymi pytaniami. Przy pierwszej wizycie otwiera się modal powitalny (cel, tryb szybki albo dokładny, sam/sama czy z partnerem). Potem strona z krokami (o Tobie, budżet, majątek, konta, cel, ryzyko, wydarzenia, podsumowanie) i podglądem na żywo: kapitał potrzebny do FIRE, możliwy wiek, ile odkładać i do kiedy wystarczą pieniądze. Profil ryzyka wynika z 4 pytań i wybiera gotowy portfel (ostrożny, zrównoważony, wzrostowy, dynamiczny). Odpowiedzi zamieniają się w zwykły scenariusz dopiero przy zapisie, a zapis od razu liczy Monte Carlo.
 2. **Planer FIRE:** 5 trybów (Traditional, Lean, Fat, Coast, Barista), z których każdy liczy cel inaczej, reguła przejścia na FIRE, zdarzenia finansowe i dodatkowe dochody.
 3. **Majątek i konta:** majątek gospodarstwa domowego poza portfelem głównym, czyli małżonek, IKE, IKZE, PPK, PPE, OKI, rachunki opodatkowane, kruszce fizyczne i dochód z wynajmu. Aplikacja uwzględnia wiek dostępu, polskie podatki (Belka od nominalnego zysku, 10% IKZE, podatek od wartości OKI) i limity wpłat na 2026 rok. Pokazuje majątek po podatkach według kont i ryzyko luki płynnościowej przed 60. i 65. rokiem życia.
 4. **Konstruktor portfela:** Markowitz (min. wariancja, maks. Sharpe, docelowa stopa), Risk Parity, granica efektywna, CML, wkłady do ryzyka, CAPM/SML. Wybrany portfel można zaznaczyć na wykresie i zastosować w scenariuszu.
@@ -81,6 +82,7 @@ core/                   obliczenia, niezależne od Streamlit
   fire.py, lifecycle.py wspólny silnik akumulacja → FIRE → wypłaty
   withdrawal.py, sequence.py, simulation.py, risk.py, backtest.py
 services/               dane (yfinance/CSV/demo), stan sesji, cache, raporty
+  wizard.py             kreator: szkic odpowiedzi → Scenario, kroki, profile ryzyka (bez Streamlit)
   db.py                 SQLite: schemat, migracje, repozytorium (bez Streamlit)
   persistence.py        zapis/odczyt scenariuszy z bazy, aktualizacja wersji schematu
   auth.py               logowanie Google (st.login) i profile lokalne
