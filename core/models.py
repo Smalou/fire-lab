@@ -259,6 +259,53 @@ class RentalIncome(_Base):
         return max(received * (1 - self.tax_rate) - self.monthly_costs, 0.0)
 
 
+BondCode = Literal["OTS", "ROR", "DOR", "TOS", "COI", "EDO", "ROS", "ROD"]
+
+
+class BondRate(_Base):
+    """Offer parameters of one bond type (editable; defaults = current MF offer, see ``core.bonds``)."""
+
+    first_rate: float = Field(..., ge=0.0, le=0.30, description="Nominal rate in the first period")
+    margin: float = Field(0.0, ge=0.0, le=0.20, description="Margin over CPI / NBP rate in later periods")
+    early_fee: float = Field(0.0, ge=0.0, le=20.0, description="Early-redemption fee in PLN per 100 PLN bond")
+
+
+def _default_bond_rates() -> dict[str, BondRate]:
+    from core.bonds import BOND_TYPES
+
+    return {c: BondRate(first_rate=t["first_rate"], margin=t["margin"], early_fee=t["fee"]) for c, t in BOND_TYPES.items()}
+
+
+class BondHolding(_Base):
+    """Retail treasury bonds of one type held by a household member (real, today's PLN)."""
+
+    enabled: bool = True
+    code: BondCode = "EDO"
+    owner: Literal["self", "spouse"] = "self"
+    wrapper: Literal["none", "ike"] = Field("none", description="'ike' = IKE-Obligacje (no Belka from the IKE access age)")
+    value: float = Field(0.0, ge=0, description="Current value of the bonds")
+    monthly_purchase: float = Field(0.0, ge=0, description="New bonds bought every month while working")
+
+
+class TreasuryBonds(_Base):
+    """Polish retail treasury bonds (obligacje skarbowe) and the rate assumptions used to project them."""
+
+    holdings: list[BondHolding] = Field(default_factory=list)
+    nbp_rate: float = Field(0.0375, ge=0.0, le=0.30, description="Long-run NBP reference rate (ROR, DOR)")
+    cpi: float | None = Field(None, ge=-0.05, le=0.30, description="CPI for indexed bonds; None = scenario inflation")
+    rollover: bool = Field(True, description="Roll over into a new series of the same type at maturity")
+    rates: dict[BondCode, BondRate] = Field(default_factory=_default_bond_rates)
+
+    @model_validator(mode="after")
+    def _fill_rates(self) -> "TreasuryBonds":
+        for code, rate in _default_bond_rates().items():
+            self.rates.setdefault(code, rate)
+        return self
+
+    def active(self, joint: bool) -> list[BondHolding]:
+        return [b for b in self.holdings if b.enabled and (b.owner == "self" or joint) and (b.value > 0 or b.monthly_purchase > 0)]
+
+
 class TaxRules(_Base):
     """Polish tax parameters (editable; defaults valid for 2026)."""
 
@@ -281,7 +328,7 @@ class TaxRules(_Base):
 
 
 class HouseholdSettings(_Base):
-    """Household balance sheet beyond the main portfolio (accounts, spouse, metals, rent)."""
+    """Household balance sheet beyond the main portfolio (accounts, spouse, metals, rent, treasury bonds)."""
 
     enabled: bool = False
     joint_planning: bool = False
@@ -293,6 +340,7 @@ class HouseholdSettings(_Base):
     accounts: list[WrapperAccount] = Field(default_factory=list)
     metals: PreciousMetals = Field(default_factory=PreciousMetals)
     rental: RentalIncome = Field(default_factory=RentalIncome)
+    bonds: TreasuryBonds = Field(default_factory=TreasuryBonds)
     taxes: TaxRules = Field(default_factory=TaxRules)
 
 

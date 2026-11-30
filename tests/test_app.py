@@ -104,6 +104,8 @@ def test_household_scenario_end_to_end():
     _ok(at)
     labels = [m.label for m in at.metric]
     assert "Pomost do odblokowania kont" in labels and "Majątek netto dziś" in labels
+    assert any("Obligacje skarbowe – średnia roczna stopa zwrotu" in m.value for m in at.markdown)
+    assert any("Obligacje EDO · Małżonek" in str(df.value.values) for df in at.dataframe)
     at.switch_page("views/risk_lab.py").run()
     _ok(_click(at, "Uruchom symulację Monte Carlo"))
     vals = {m.label: m.value for m in at.metric}

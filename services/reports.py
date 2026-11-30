@@ -64,9 +64,12 @@ def build_markdown(s: Scenario, ctx, proj, mc: dict | None, mc_fresh: bool, bt: 
                   for a in hh.accounts if a.enabled and (a.owner == "self" or hh.joint_planning)]
         if hh.metals.value or hh.metals.monthly_purchase:
             lines.append(f"| Metale szlachetne | — | {fmt_money(hh.metals.value)} | {fmt_money(hh.metals.monthly_purchase)} / — |")
+        for b in hh.bonds.active(hh.joint_planning):
+            lines.append(f"| Obligacje skarbowe {b.code}{' (IKE)' if b.wrapper == 'ike' else ''} | {OWNER_LABELS[b.owner]} | "
+                         f"{fmt_money(b.value)} | {fmt_money(b.monthly_purchase)} / — |")
         if hh.rental.enabled:
             lines += ["", f"Dochód z wynajmu netto: {fmt_money(hh.rental.monthly_net)}/mies. (od {hh.rental.start_age} lat)."]
-        lines += ["", "Majątek liczony po podatkach przy wypłacie (Belka, IKZE, OKI, spread kruszców), z wiekiem dostępu "
+        lines += ["", "Majątek liczony po podatkach przy wypłacie (Belka, IKZE, OKI, spread kruszców, opłata za wykup obligacji), z wiekiem dostępu "
                       "do IKE/IKZE/PPK/PPE."]
         if mc is not None and "p_illiquid_shortfall" in mc["summary"]:
             lines.append(f"P(luki płynnościowej) w Monte Carlo: {fmt_pct(mc['summary']['p_illiquid_shortfall'], 1)}.")

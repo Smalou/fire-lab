@@ -58,6 +58,7 @@ def decumulation_plan(s: Scenario, start_capital: float, expected_real_net_retur
             initial=cap["x"][0] * scale if ap.n else ap.initial,
             basis=cap["bx"][0] * scale if ap.n else ap.basis,
             contributions=np.zeros((ap.n, n)),
+            fixed_real=ap.fixed_real[:, offset:],
             access_month=np.maximum(ap.access_month - offset, 0),
             main_basis=float(cap["basis_v"][0] * scale),
             main_extra=np.zeros(n),

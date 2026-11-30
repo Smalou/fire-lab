@@ -130,3 +130,20 @@ def test_wizard_walkthrough_saves_a_new_scenario():
     result = at.session_state["wizard"]["result"]
     assert result["scenario_id"] == at.session_state["active_scenario_id"]
     assert "Potrzebny kapitał" in [m.label for m in at.metric]
+
+
+def test_wizard_bonds_step_renders_and_saves():
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["wizard_seen"] = True
+    at.run()
+    at.switch_page("views/wizard.py").run()
+    d = wz.WizardDraft(mode="full", owned=["bonds"], invest_total=2_000,
+                       bonds=[wz.BondAnswer(code="EDO", value=30_000, monthly=500)])
+    at.session_state["wizard"] = {"draft": d, "step": "konta", "visited": {"o-tobie", "budzet", "majatek", "konta"}, "result": None}
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(sb.label == "Rodzaj" and sb.value == "EDO" for sb in at.selectbox)
+    _click(at, "Dodaj inny rodzaj obligacji")
+    assert [b.code for b in at.session_state["wizard"]["draft"].bonds] == ["EDO", "COI"]
+    s = wz.build_scenario(at.session_state["wizard"]["draft"], default_scenarios()[0])
+    assert {b.code for b in s.household.bonds.holdings} == {"EDO", "COI"}

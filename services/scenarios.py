@@ -62,7 +62,7 @@ def default_scenarios() -> list[Scenario]:
     )
     household = Scenario(
         name="Rodzina z kontami",
-        description="Para 35/34 lata: IKE, IKZE, PPK, kruszce i mieszkanie na wynajem; wspólny FIRE w wieku 52 lat.",
+        description="Para 35/34 lata: IKE, IKZE, PPK, obligacje EDO, kruszce i mieszkanie na wynajem; wspólny FIRE w wieku 52 lat.",
         profile=InvestorProfile(current_age=35, fire_age=52, initial_capital=120_000, monthly_net_income=18_000,
                                 monthly_expenses=11_000, monthly_contribution=3_000, retirement_monthly_expenses=9_500),
         fire=FireSettings(swr=0.04, incomes=[IncomeSource(name="Emerytura publiczna", monthly_amount=2_500, start_age=65),
@@ -79,6 +79,7 @@ def default_scenarios() -> list[Scenario]:
                 {"kind": "ppk", "owner": "spouse", "balance": 15_000, "monthly_own": 120, "monthly_employer": 90},
             ],
             "metals": {"value": 40_000, "monthly_purchase": 200},
+            "bonds": {"holdings": [{"code": "EDO", "owner": "spouse", "value": 30_000, "monthly_purchase": 300}]},
             "rental": {"enabled": True, "monthly_gross": 2_800, "monthly_costs": 300, "vacancy_rate": 0.05, "tax_rate": 0.085,
                        "start_age": 35, "reinvest_share": 1.0},
         }),

@@ -99,7 +99,8 @@ def run_lifecycle(
     """Simulate all paths at once. ``real_returns`` has shape (P, M).
 
     ``gold_real_returns`` (P, M) values the physical-metals account; if missing
-    it follows the portfolio. With ``plan.accounts`` the household accounts are
+    it follows the portfolio. Treasury bonds follow their deterministic path
+    ``plan.accounts.fixed_real``. With ``plan.accounts`` the household accounts are
     simulated alongside the main portfolio (see ``core.accounts``).
     """
     r = np.atleast_2d(np.asarray(real_returns, dtype=float))
@@ -145,6 +146,7 @@ def run_lifecycle(
         order = [k for k in ap.order() if not ap.is_ppk[k]]
         ppk_start = np.full((p, k_acc), -1)
         oki_sum = np.zeros((p, k_acc))
+        fixed = ap.is_fixed
     illiquid = np.zeros(p, dtype=bool)
     captured = None
     n_b = 2 + k_acc
@@ -352,7 +354,9 @@ def run_lifecycle(
         if k_acc:
             port_growth = (1.0 + rm) * (1.0 - plan.fee_monthly)
             for k in range(k_acc):
-                if ap.uses_gold[k]:
+                if fixed[k]:
+                    x[:, k] *= 1.0 + ap.fixed_real[k, m]
+                elif ap.uses_gold[k]:
                     x[:, k] *= 1.0 + g[:, m]
                 else:
                     x[:, k] *= port_growth if ap.pays_fee[k] else (1.0 + rm)
