@@ -50,7 +50,7 @@ Strona **Profil i dane** pokazuje, co jest zapisane, pozwala pobrać wszystkie d
 | Źródło | Opis |
 |---|---|
 | **Demo (dane syntetyczne)** | Działa offline. Ceny są wygenerowane losowo (`scripts/generate_demo_data.py`, stałe ziarno) i **nie są notowaniami rynkowymi**. Aplikacja zawsze oznacza je etykietą „DANE SYNTETYCZNE”. |
-| **Yahoo Finance (na żywo)** | Notowania `yfinance` (ceny skorygowane i dywidendy), przeliczone na walutę bazową kursami FX z Yahoo i zapisane w pamięci podręcznej na 12 godzin. Przycisk **Odśwież** czyści tę pamięć. |
+| **Yahoo Finance (baza SQLite)** | Notowania `yfinance` (ceny skorygowane, zamknięcia, dywidendy i kursy FX) zapisywane dzień po dniu w lokalnej bazie `data/fire_lab.db` (tabele `market_prices`, `market_series`). Pierwsze użycie pobiera pełną historię, kolejne tylko brakujące dni (nie częściej niż co 6 godzin; przycisk **Odśwież** wymusza sprawdzenie). Nowa dywidenda przeskalowuje zapisaną historię cen skorygowanych tak jak Yahoo, a split powoduje ponowne pobranie całej serii. Bez Internetu aplikacja liczy na zapisanych danych i pokazuje datę ostatniego notowania. Całą bazę można wypełnić z terminala: `python scripts/sync_market_db.py` (lub `--from-snapshot`, by wczytać istniejącą migawkę). |
 | **Migawka Yahoo Finance** | Rzeczywiste dane zapisane lokalnie przez `python scripts/fetch_snapshot.py`, które trzeba uruchomić na komputerze z dostępem do Internetu. Dzięki migawce wyniki są powtarzalne i nie wymagają sieci. |
 | **Import CSV** | Własne ceny miesięczne lub dzienne: separator `;` albo `,`, przecinek dziesiętny, daty ISO lub DD.MM.RRRR. Klasę aktywów każdej kolumny przypisuje się w edytorze. |
 
