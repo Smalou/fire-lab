@@ -162,7 +162,10 @@ def income_schedule(s: Scenario, n_months: int) -> tuple[np.ndarray, np.ndarray]
     return other, barista
 
 
-def build_plan(s: Scenario, expected_real_net_return: float, cash_nominal_rate: float | None = None) -> LifecyclePlan:
+def build_plan(s: Scenario, expected_real_net_return: float, cash_nominal_rate: float | None = None,
+               income_yield: float | None = None) -> LifecyclePlan:
+    """``income_yield`` – annual dividend/coupon yield of the portfolio; with household accounts Belka is charged on it
+    every year in taxable accounts (total-return prices assume gross reinvestment)."""
     prof = s.profile
     n_months = (prof.life_horizon_age - prof.current_age) * 12
     target = required_capital(s, expected_real_net_return)
@@ -198,6 +201,8 @@ def build_plan(s: Scenario, expected_real_net_return: float, cash_nominal_rate: 
         fee_monthly=float(annual_to_monthly(s.portfolio.management_fee)),
         inflation_annual=prof.inflation,
         accounts=accounts,
+        taxable_income_yield=float(income_yield) if (accounts is not None and income_yield is not None
+                                                     and np.isfinite(income_yield)) else 0.0,
     )
 
 
@@ -235,7 +240,7 @@ def deterministic_projection(
     real = float(nominal_to_real(expected_nominal_geometric, s.return_deflator))
     fee = s.portfolio.management_fee
     real_net = (1 + real) * (1 - fee) - 1
-    plan = build_plan(s, real_net)
+    plan = build_plan(s, real_net, income_yield=income_yield)
     r_m = float(annual_to_monthly(real))
     rets = np.full((1, plan.n_months), r_m)
     gold = None

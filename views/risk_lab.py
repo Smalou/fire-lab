@@ -298,9 +298,9 @@ def stress_section() -> None:
         variant = s
         if when == "fire":
             variant = s.model_copy(update={"fire": s.fire.model_copy(update={"retirement_rule": RetirementRule.FIXED_AGE})})
-        plan = build_plan(variant, ctx.stats["geometric_real_net"])
-        ws = s.withdrawal
         inc = analytics.income_yield_or_none(ctx)
+        plan = build_plan(variant, ctx.stats["geometric_real_net"], income_yield=inc)
+        ws = s.withdrawal
         if ws.strategy == WithdrawalStrategy.INCOME_ONLY and inc is None:
             ws = ws.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL})
         gn = res.get("gold_nominal_subset")

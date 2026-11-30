@@ -31,7 +31,7 @@ STRATEGY_HELP = {
 
 
 def decumulation_plan(s: Scenario, start_capital: float, expected_real_net_return: float,
-                      gold_real_annual: float | None = None) -> LifecyclePlan:
+                      gold_real_annual: float | None = None, income_yield: float | None = None) -> LifecyclePlan:
     """Plan that starts at the FIRE age with a given capital and no contributions.
 
     With household accounts the composition at FIRE (main portfolio, IKE,
@@ -39,7 +39,7 @@ def decumulation_plan(s: Scenario, start_capital: float, expected_real_net_retur
     accumulation path and is rescaled so that its after-tax value equals
     ``start_capital``; access ages keep their position relative to FIRE.
     """
-    full = build_plan(s, expected_real_net_return)
+    full = build_plan(s, expected_real_net_return, income_yield=income_yield)
     offset = (s.profile.fire_age - s.profile.current_age) * 12
     n = full.n_months - offset
     initial, accounts = start_capital, None
@@ -94,7 +94,7 @@ def run_decumulation(
     gold_real_returns: np.ndarray | None = None,
     gold_real_annual: float | None = None,
 ) -> LifecycleResult:
-    plan = decumulation_plan(s, start_capital, expected_real_net_return, gold_real_annual)
+    plan = decumulation_plan(s, start_capital, expected_real_net_return, gold_real_annual, income_yield)
     gold = gold_real_returns[:, : plan.n_months] if gold_real_returns is not None else None
     return run_lifecycle(real_returns[:, : plan.n_months], plan, ws, income_yield, gold)
 

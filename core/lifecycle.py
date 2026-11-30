@@ -46,6 +46,7 @@ class LifecyclePlan:
     fee_monthly: float = 0.0
     inflation_annual: float = 0.0
     accounts: AccountsPlan | None = None  # household wrappers / metals / rent (None = single portfolio)
+    taxable_income_yield: float = 0.0  # annual dividend/coupon yield taxed with Belka in taxable accounts (household mode)
 
     @property
     def n_years(self) -> int:
@@ -150,6 +151,8 @@ def run_lifecycle(
         oki_sum = np.zeros((p, k_acc))
         fixed = ap.is_fixed
     illiquid = np.zeros(p, dtype=bool)
+    div_m = max(float(plan.taxable_income_yield), 0.0) / 12.0
+    taxed_market = [k for k in range(k_acc) if ap.gains_tax[k] > 0 and not ap.is_fixed[k] and not ap.uses_gold[k]] if k_acc else []
     captured = None
     n_b = 2 + k_acc
     buckets = np.empty((p, n_b, n_years + 1)) if record_buckets else None
@@ -363,6 +366,12 @@ def run_lifecycle(
         v *= (1.0 + rm) * (1.0 - plan.fee_monthly)
         np.maximum(v, 0.0, out=v)
         cash *= 1.0 + plan.cash_real_monthly
+        if main_gt > 0 and div_m > 0:
+            # dividends/coupons are already in the total return; Belka is withheld from them every year,
+            # the net amount is reinvested and raises the cost basis
+            div = v * div_m
+            v -= main_gt * div
+            basis_v += (1.0 - main_gt) * div
         if main_gt > 0:
             basis_v /= 1.0 + pi_m  # nominal cost basis loses real value
         if k_acc:
@@ -374,6 +383,11 @@ def run_lifecycle(
                     x[:, k] *= 1.0 + g[:, m]
                 else:
                     x[:, k] *= port_growth if ap.pays_fee[k] else (1.0 + rm)
+            if div_m > 0:
+                for k in taxed_market:
+                    div = x[:, k] * div_m
+                    x[:, k] -= ap.gains_tax[k] * div
+                    bx[:, k] += (1.0 - ap.gains_tax[k]) * div
             np.maximum(x, 0.0, out=x)
             bx /= 1.0 + pi_m
             if ap.is_oki.any():

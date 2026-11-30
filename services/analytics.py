@@ -283,7 +283,8 @@ def return_spec(s: Scenario, n_months: int, n_paths: int | None = None) -> Retur
 def run_monte_carlo(ctx: Context, progress: Callable[[float, str], None] | None = None) -> dict:
     """Full life-cycle Monte Carlo. Returns a compact, serialisable payload."""
     s = ctx.scenario
-    plan = build_plan(s, ctx.stats["geometric_real_net"])
+    income = income_yield_or_none(ctx)
+    plan = build_plan(s, ctx.stats["geometric_real_net"], income_yield=income)
     spec = return_spec(s, plan.n_months)
     cb = (lambda f: progress(0.85 * f, f"Generowanie ścieżek stóp zwrotu: {int(f * spec.n_paths)} / {spec.n_paths}")) if progress else None
     nominal, gold_nom = simulate_paths(ctx, spec, cb)
@@ -300,7 +301,7 @@ def run_monte_carlo(ctx: Context, progress: Callable[[float, str], None] | None 
     res = run_lifecycle(real, plan, ws, income, gold)
     # accumulation-only run: distribution of the age at which the target is reached
     acc_plan = build_plan(s.model_copy(update={"fire": s.fire.model_copy(update={"retirement_rule": RetirementRule.FIXED_AGE})}),
-                          ctx.stats["geometric_real_net"])
+                          ctx.stats["geometric_real_net"], income_yield=income)
     acc_plan.fire_month = acc_plan.max_work_month
     acc = run_lifecycle(real, acc_plan, ws.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL}), None, gold)
     if progress:

@@ -267,3 +267,28 @@ def test_household_contributions_are_limited_by_savings_capacity():
     assert own[0] == pytest.approx(3_000)  # 4 000 planned, surplus is 3 000 → scaled down
     assert plan.contributions[0] == pytest.approx(0.0)  # nothing left for the main portfolio
     assert plan.accounts.capped
+
+
+def test_belka_on_dividends_in_taxable_account():
+    """Total-return prices assume gross reinvestment; in a taxable account Belka is withheld from income each year."""
+    import numpy as np
+
+    from core.fire import build_plan
+    from core.lifecycle import run_lifecycle
+    from core.models import HouseholdSettings, InvestorProfile, Scenario
+
+    prof = InvestorProfile(current_age=30, fire_age=60, life_horizon_age=90, initial_capital=100_000, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, inflation=0.0)
+    s = Scenario(profile=prof, household=HouseholdSettings(enabled=True, main_account_basis_share=1.0))
+    s.portfolio.management_fee = 0.0
+    caps = {}
+    for y in (None, 0.03):
+        plan = build_plan(s, 0.0, income_yield=y)
+        caps[y] = run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal, capture_month=12).captured
+    assert caps[None]["v"][0] == pytest.approx(100_000)
+    # 12 months × 0.25% dividend, 19% withheld; net dividends raise the basis
+    assert caps[0.03]["v"][0] == pytest.approx(100_000 * (1 - 0.19 * 0.0025) ** 12)
+    assert caps[0.03]["basis_v"][0] > 100_000
+    # without household accounts (no tax model) the yield changes nothing
+    s0 = Scenario(profile=prof)
+    assert build_plan(s0, 0.0, income_yield=0.03).taxable_income_yield == 0.0

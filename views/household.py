@@ -287,7 +287,7 @@ if not context_guard(ctx):
 # ----------------------------------------------------------------------------- results (deterministic)
 proj = analytics.deterministic(ctx)
 res = proj.result
-plan = build_plan(s, ctx.stats["geometric_real_net"])
+plan = build_plan(s, ctx.stats["geometric_real_net"], income_yield=analytics.income_yield_or_none(ctx))
 ap = plan.accounts
 prof = s.profile
 ages = res.ages()
