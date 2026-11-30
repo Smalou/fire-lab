@@ -41,7 +41,10 @@ def required_capital(s: Scenario, expected_real_net_return: float | None = None)
     * Fat:         C = E(1+m) / SWR + k · E(1+m) – higher spending plus k-year cash reserve
     * Coast:       same C as Traditional; additionally the Coast number
                    C / (1+g)^(T−t) after which contributions may stop
-    * Barista:     C = max(E − 12·I_pt, 0) / SWR – part-time income covers part of spending
+    * Barista:     C = max(E − 12·I_pt, 0) / SWR + min(12·I_pt, E) / SWR · (1+g)^−(T_end−T_FIRE)
+                   – part-time income covers part of spending until ``barista_end_age``; the second
+                   term is the capital needed then to replace that income, discounted to the FIRE age
+                   (g = expected real net return; without it no discounting).
     """
     prof, f = s.profile, s.fire
     e_month = prof.retirement_monthly_expenses
@@ -64,9 +67,15 @@ def required_capital(s: Scenario, expected_real_net_return: float | None = None)
     elif mode == FireMode.BARISTA:
         spending = e_month
         need = max(12 * (e_month - f.barista_monthly_income), 0.0)
-        capital = need / f.swr
-        comps["Pokrywane pracą częściową (rocznie)"] = 12 * min(f.barista_monthly_income, e_month)
-        expl = "Część wydatków finansuje praca w niepełnym wymiarze do wskazanego wieku."
+        covered = 12 * min(f.barista_monthly_income, e_month)
+        years_part_time = max(f.barista_end_age - prof.fire_age, 0)
+        g = expected_real_net_return if expected_real_net_return is not None and expected_real_net_return > -1 else 0.0
+        bridge = 0.0 if f.barista_end_age >= prof.life_horizon_age else covered / f.swr / (1 + g) ** years_part_time
+        capital = need / f.swr + bridge
+        comps["Pokrywane pracą częściową (rocznie)"] = covered
+        comps["Kapitał na koniec pracy częściowej (dziś)"] = bridge
+        expl = ("Część wydatków finansuje praca w niepełnym wymiarze do wskazanego wieku; po jej zakończeniu portfel "
+                "musi pokryć całość, więc cel zawiera też zdyskontowany kapitał na ten moment.")
     else:  # TRADITIONAL, COAST
         spending = e_month
         need = 12 * spending

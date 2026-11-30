@@ -23,12 +23,14 @@ def test_modes_have_distinct_logic():
     trad = required_capital(scen()).capital
     lean = required_capital(scen(mode=FireMode.LEAN, lean_essential_share=0.7))
     fat = required_capital(scen(mode=FireMode.FAT, fat_extra_share=0.5, fat_cash_buffer_years=2))
-    barista = required_capital(scen(mode=FireMode.BARISTA, barista_monthly_income=2_000))
+    barista = required_capital(scen(mode=FireMode.BARISTA, barista_monthly_income=2_000, barista_end_age=60),
+                               expected_real_net_return=0.03)
     coast = required_capital(scen(mode=FireMode.COAST), expected_real_net_return=0.05)
     assert lean.capital == pytest.approx(0.7 * trad)
     assert fat.cash_buffer == pytest.approx(2 * 9_000 * 12)
     assert fat.capital == pytest.approx(9_000 * 12 / 0.04 + 2 * 9_000 * 12)
-    assert barista.capital == pytest.approx(4_000 * 12 / 0.04)
+    # (E − I)/SWR plus the capital that replaces the part-time income at 60, discounted to 45
+    assert barista.capital == pytest.approx(4_000 * 12 / 0.04 + 2_000 * 12 / 0.04 / 1.03**15)
     assert coast.capital == pytest.approx(trad)
     assert coast.coast_number_today == pytest.approx(trad / 1.05**15)
 
@@ -118,3 +120,28 @@ def test_pv_capital_positive_and_responds_to_return():
     s = scen()
     assert pv_required_capital(s, 0.04) < pv_required_capital(s, 0.0)
     assert pv_required_capital(s, 0.0) == pytest.approx(6_000 * 12 * 45)
+
+
+def test_barista_capital_lasts_after_part_time_work_ends():
+    """Regression: the Barista target used to ignore barista_end_age and ran out of money (deterministic path)."""
+    from core.models import IncomeSource
+
+    prof = InvestorProfile(current_age=45, fire_age=46, life_horizon_age=95, initial_capital=0, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, retirement_monthly_expenses=7_500, inflation=0.03)
+    s = Scenario(profile=prof, fire=FireSettings(mode=FireMode.BARISTA, barista_monthly_income=3_000, barista_end_age=60,
+                                                 incomes=[IncomeSource(monthly_amount=2_500, start_age=65)]),
+                 portfolio=PortfolioConfig(management_fee=0.0),
+                 withdrawal=WithdrawalSettings(constant_basis="spending"))
+    r = 0.03
+    target = required_capital(s, r)
+    plan = build_plan(s, r)
+    plan.initial_capital = target.capital
+    plan.fire_month = 0
+    res = run_lifecycle(np.full((1, plan.n_months), (1 + r) ** (1 / 12) - 1), plan, s.withdrawal)
+    assert res.depletion_month[0] == -1
+    assert not res.shortfall[0]
+
+
+def test_barista_working_to_horizon_needs_no_bridge():
+    t = required_capital(scen(mode=FireMode.BARISTA, barista_monthly_income=2_000, barista_end_age=95), 0.03)
+    assert t.capital == pytest.approx(4_000 * 12 / 0.04)

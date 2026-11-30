@@ -71,7 +71,21 @@ def test_bonds_in_engine_follow_real_path_and_fee():
     res = run_lifecycle(np.full((1, plan.n_months), 0.05), plan, WS, record_buckets=True)  # market return must not matter
     idx = res.bucket_labels.index("Obligacje EDO · Ja")
     nominal = bm.nominal_value_path("EDO", 120, **rate("EDO"), nbp_rate=0.0375, cpi=0.03, tax=0.19)[-1]
-    assert res.bucket_wealth[0, idx, 10] == pytest.approx(100_000 * nominal / 1.03 ** 10 * 0.97, rel=1e-9)
+    # at maturity (end of year 10) no early-redemption fee is charged
+    assert res.bucket_wealth[0, idx, 10] == pytest.approx(100_000 * nominal / 1.03 ** 10, rel=1e-9)
+    # in year 5 the full fee (3 zł per 100 zł) applies, since accrued interest is larger
+    mid = bm.nominal_value_path("EDO", 60, **rate("EDO"), nbp_rate=0.0375, cpi=0.03, tax=0.19)[-1]
+    assert res.bucket_wealth[0, idx, 5] == pytest.approx(100_000 * (mid - 0.03) / 1.03 ** 5, rel=1e-9)
+
+
+def test_early_fee_is_capped_by_accrued_interest():
+    kw = dict(**rate("EDO"), nbp_rate=0.0375, cpi=0.03, tax=0.19)
+    fee = bm.early_fee_path("EDO", 121, 3.0, **kw)
+    v = bm.nominal_value_path("EDO", 121, **kw)
+    assert fee[0] == 0.0  # nothing accrued right after purchase
+    assert fee[1] == pytest.approx((v[0] - 1) / v[0])  # first month: fee = accrued interest
+    assert fee[60] == pytest.approx(0.03 / v[59])  # later: the full 3 zł per 100 zł
+    assert fee[120] == 0.0  # maturity / rollover
 
 
 def test_custom_rates_and_cpi_are_used():

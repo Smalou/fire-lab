@@ -194,3 +194,26 @@ def test_disabled_household_matches_single_portfolio():
     proj_on = deterministic_projection(s, 0.0)
     proj_off = deterministic_projection(s_off, 0.0)
     assert proj_on.table["wealth_real"].iloc[0] > proj_off.table["wealth_real"].iloc[0]
+
+
+def test_outflow_event_is_a_taxed_sale_and_reduces_basis():
+    """Regression: a one-off outflow used to bypass Belka and leave the cost basis untouched."""
+    import numpy as np
+
+    from core.fire import build_plan
+    from core.lifecycle import run_lifecycle
+    from core.models import FinancialEvent, HouseholdSettings, InvestorProfile, Scenario
+
+    prof = InvestorProfile(current_age=40, fire_age=60, life_horizon_age=90, initial_capital=1_000_000, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, inflation=0.0,
+                           events=[FinancialEvent(category="outflow", age=40, amount=500_000)])
+    s = Scenario(profile=prof, household=HouseholdSettings(enabled=True, main_account_basis_share=0.5))
+    s.portfolio.management_fee = 0.0
+    plan = build_plan(s, 0.0)
+    res = run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal, capture_month=1)
+    c = res.captured
+    # before: 1 000 000 gross, 500 000 gain → net 905 000; after paying 500 000 out of it: 405 000
+    assert c["net"][0] == pytest.approx(405_000, rel=1e-9)
+    sold = 500_000 / (1 - 0.19 * 0.5)
+    assert c["v"][0] == pytest.approx(1_000_000 - sold, rel=1e-9)
+    assert c["basis_v"][0] == pytest.approx(500_000 * (1 - sold / 1_000_000), rel=1e-9)
