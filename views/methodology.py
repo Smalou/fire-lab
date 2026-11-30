@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from components import illustrations as il
 from components.layout import page_header
 
 page_header("Metodologia", "Podstawy teoretyczne, definicje wskaźników, założenia modeli i ich ograniczenia.")
@@ -18,6 +19,8 @@ zgromadzeniu kapitału, którego dochód pozwala pokrywać wydatki bez konieczno
 roczne wydatki *E* z bezpieczną stopą wypłat *SWR (Safe Withdrawal Rate)*.
 """)
     st.latex(r"C_{FIRE} = \frac{E}{SWR}\qquad\text{np. } \frac{90\,000}{0{,}04} = 2\,250\,000")
+    with st.expander("Intuicja w obrazkach", icon=":material/lightbulb:"):
+        il.fire_explainer()
     with st.expander("Warianty FIRE i ich logika w aplikacji", expanded=True):
         st.markdown("""
 | Wariant | Kapitał docelowy | Logika symulacji |
