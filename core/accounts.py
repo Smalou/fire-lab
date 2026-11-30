@@ -21,6 +21,10 @@ All amounts are real (today's PLN); tax rules follow the 2026 state of law
   assets are taxed in full; free withdrawals.
 * **Metale** – physical gold valued with the gold price series; no PIT after
   6 months of holding (art. 10 ust. 1 pkt 8 PIT); selling loses the spread.
+* **Obligacje skarbowe** – deterministic after-tax interest path per bond type
+  (see ``core.bonds``): Belka on coupons / at redemption is already in the
+  value; selling before maturity costs the early-redemption fee. Bonds held in
+  IKE-Obligacje grow tax-free and follow the IKE access rules.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from datetime import date
 
 import numpy as np
 
+from core import bonds as bond_model
 from core.models import Scenario
 
 KIND_LABELS = {
@@ -40,11 +45,13 @@ KIND_LABELS = {
     "ppe": "PPE",
     "oki": "OKI",
     "metals": "Metale szlachetne",
+    "bonds": "Obligacje skarbowe",
+    "bonds_ike": "Obligacje skarbowe w IKE",
 }
 OWNER_LABELS = {"self": "Ja", "spouse": "Małżonek"}
 
 # Withdrawal priority after the main account and the cash buffer (lower = earlier).
-DRAW_PRIORITY = {"taxable": 0, "oki": 1, "metals": 2, "ike": 3, "ppe": 4, "ikze": 5, "ppk": 99}
+DRAW_PRIORITY = {"taxable": 0, "bonds": 1, "oki": 2, "metals": 3, "ike": 4, "bonds_ike": 4, "ppe": 5, "ikze": 6, "ppk": 99}
 OKI_START = date(2027, 1, 1)
 
 
@@ -64,6 +71,7 @@ class AccountsPlan:
     is_ppk: np.ndarray  # (K,) bool – forced 25% + 120 instalments payout
     early_gains_tax: np.ndarray  # (K,) NaN = no early withdrawal; else tax on gains before access
     is_oki: np.ndarray  # (K,) bool
+    fixed_real: np.ndarray  # (K, M) deterministic real monthly growth (treasury bonds); NaN = follows the market
     oki_value_tax: float
     oki_threshold: float
     oki_qualifying: float
@@ -75,6 +83,10 @@ class AccountsPlan:
     @property
     def n(self) -> int:
         return len(self.kinds)
+
+    @property
+    def is_fixed(self) -> np.ndarray:
+        return np.isfinite(self.fixed_real).all(axis=1) if self.fixed_real.size else np.zeros(self.n, dtype=bool)
 
     def order(self) -> list[int]:
         return sorted(range(self.n), key=lambda k: (DRAW_PRIORITY[self.kinds[k]], k))
@@ -102,7 +114,7 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
     prof = s.profile
     labels, kinds = [], []
     cols: dict[str, list] = {k: [] for k in ("initial", "basis", "contrib", "access", "gains", "flat", "sale", "gold", "fee", "ppk",
-                                              "early", "oki")}
+                                              "early", "oki", "fixed")}
     ikze_refund = np.zeros(n_months)
     capped: list[str] = []
     oki_start = months_until(OKI_START, today)
@@ -113,6 +125,9 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
     for a in hh.accounts:
         if a.enabled and (a.owner == "self" or hh.joint_planning):
             own_sum[(a.owner, a.kind)] = own_sum.get((a.owner, a.kind), 0.0) + 12 * a.monthly_own
+    for b in hh.bonds.active(hh.joint_planning):
+        if b.wrapper == "ike":
+            own_sum[(b.owner, "ike")] = own_sum.get((b.owner, "ike"), 0.0) + 12 * b.monthly_purchase
 
     def limit_scale(owner: str, kind: str) -> float:
         if kind == "ike":
@@ -158,6 +173,7 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         cols["ppk"].append(a.kind == "ppk")
         cols["early"].append(tx.belka_rate if (a.kind == "ike" and tx.allow_early_ike) else np.nan)
         cols["oki"].append(a.kind == "oki")
+        cols["fixed"].append(np.full(n_months, np.nan))
 
     m = hh.metals
     if m.value > 0 or m.monthly_purchase > 0:
@@ -175,6 +191,42 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         cols["ppk"].append(False)
         cols["early"].append(np.nan)
         cols["oki"].append(False)
+        cols["fixed"].append(np.full(n_months, np.nan))
+
+    ike_scale: dict[str, float] = {}
+    pi_m = (1.0 + prof.inflation) ** (1.0 / 12.0) - 1.0
+    bs = hh.bonds
+    cpi = prof.inflation if bs.cpi is None else bs.cpi
+    for b in bs.active(hh.joint_planning):
+        in_ike = b.wrapper == "ike"
+        rate = bs.rates[b.code]
+        growth = bond_model.monthly_growth(b.code, n_months, first_rate=rate.first_rate, margin=rate.margin, nbp_rate=bs.nbp_rate,
+                                           cpi=cpi, tax=0.0 if in_ike else tx.belka_rate, rollover=bs.rollover)
+        buy = b.monthly_purchase
+        if in_ike:
+            if b.owner not in ike_scale:
+                ike_scale[b.owner] = limit_scale(b.owner, "ike")
+            buy *= ike_scale[b.owner]
+            owner_age = prof.current_age if b.owner == "self" else hh.spouse_age
+            access = max(0, (tx.ike_access_age - owner_age) * 12)
+        else:
+            access = 0
+        kind = "bonds_ike" if in_ike else "bonds"
+        labels.append(f"Obligacje {b.code}{' (IKE)' if in_ike else ''} · {OWNER_LABELS[b.owner]}")
+        kinds.append(kind)
+        cols["initial"].append(b.value)
+        cols["basis"].append(b.value)
+        cols["contrib"].append(np.full(n_months, buy))
+        cols["access"].append(access)
+        cols["gains"].append(0.0)  # Belka already withheld in the interest path (or none in IKE)
+        cols["flat"].append(0.0)
+        cols["sale"].append(rate.early_fee / 100.0)
+        cols["gold"].append(False)
+        cols["fee"].append(False)
+        cols["ppk"].append(False)
+        cols["early"].append(tx.belka_rate if (in_ike and tx.allow_early_ike) else np.nan)
+        cols["oki"].append(False)
+        cols["fixed"].append((1.0 + growth) / (1.0 + pi_m) - 1.0)
 
     rent = rental_schedule(s, n_months)
     main_extra = ikze_refund + rent * hh.rental.reinvest_share
@@ -195,6 +247,7 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         is_ppk=np.array(cols["ppk"], dtype=bool),
         early_gains_tax=np.array(cols["early"], dtype=float),
         is_oki=np.array(cols["oki"], dtype=bool),
+        fixed_real=np.array(cols["fixed"], dtype=float).reshape(k, n_months),
         oki_value_tax=tx.oki_value_tax,
         oki_threshold=tx.oki_exempt_threshold,
         oki_qualifying=tx.oki_qualifying_share,
@@ -223,4 +276,8 @@ def total_balance(s: Scenario) -> dict[str, float]:
             out[key] = out.get(key, 0.0) + a.balance
     if hh.metals.value > 0:
         out[KIND_LABELS["metals"]] = hh.metals.value
+    for b in hh.bonds.active(hh.joint_planning):
+        if b.value > 0:
+            key = f"{KIND_LABELS['bonds_ike' if b.wrapper == 'ike' else 'bonds']} · {OWNER_LABELS[b.owner]}"
+            out[key] = out.get(key, 0.0) + b.value
     return out

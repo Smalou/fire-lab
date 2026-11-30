@@ -13,8 +13,11 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
 
+from core.bonds import BOND_CODES, BOND_TYPES
 from core.fire import DeterministicProjection, deterministic_projection
 from core.models import (
+    BondCode,
+    BondHolding,
     FinancialEvent,
     FireMode,
     FireSettings,
@@ -32,8 +35,9 @@ from core.models import (
 from services import catalog
 
 ACCOUNT_KINDS = ("ike", "ikze", "ppk", "ppe", "oki")
-OWNED_OPTIONS = (*ACCOUNT_KINDS, "metals", "rental")
+OWNED_OPTIONS = (*ACCOUNT_KINDS, "bonds", "metals", "rental")
 WITH_EMPLOYER = ("ppk", "ppe")
+BOND_LABELS = {c: BOND_TYPES[c]["label"] for c in BOND_CODES}
 
 # 2026 limits (TaxRules defaults), used for friendly warnings only – the engine applies the real caps.
 IKE_LIMIT_MONTHLY = 28_260.0 / 12
@@ -50,6 +54,14 @@ class AccountAnswer(BaseModel):
     balance: float = Field(0.0, ge=0)
     monthly_own: float = Field(0.0, ge=0)
     monthly_employer: float = Field(0.0, ge=0)
+
+
+class BondAnswer(BaseModel):
+    uid: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
+    code: BondCode = "EDO"
+    owner: Literal["self", "spouse"] = "self"
+    value: float = Field(0.0, ge=0)
+    monthly: float = Field(0.0, ge=0)
 
 
 class EventAnswer(BaseModel):
@@ -83,6 +95,7 @@ class WizardDraft(BaseModel):
     savings: float = Field(20_000.0, ge=0)
     owned: list[str] = Field(default_factory=list)
     accounts: list[AccountAnswer] = Field(default_factory=list)
+    bonds: list[BondAnswer] = Field(default_factory=list)
     metals_value: float = Field(0.0, ge=0)
     metals_monthly: float = Field(0.0, ge=0)
     rent_gross: float = Field(2_500.0, ge=0)
@@ -121,8 +134,14 @@ class WizardDraft(BaseModel):
             return []
         return [a for a in self.accounts if a.kind in self.owned and (a.owner == "self" or self.with_partner)]
 
+    def active_bonds(self) -> list[BondAnswer]:
+        if self.mode != "full" or "bonds" not in self.owned:
+            return []
+        return [b for b in self.bonds if b.owner == "self" or self.with_partner]
+
     def own_on_accounts(self) -> float:
-        return sum(a.monthly_own for a in self.active_accounts())
+        """Own monthly money going to wrapper accounts and treasury bonds (the rest goes to the main portfolio)."""
+        return sum(a.monthly_own for a in self.active_accounts()) + sum(b.monthly for b in self.active_bonds())
 
     def main_contribution(self) -> float:
         return max(self.invest_total - self.own_on_accounts(), 0.0)
@@ -145,7 +164,7 @@ STEPS: tuple[Step, ...] = (
     Step("o-tobie", "O Tobie", "O Tobie", ":material/person:", "Wiek i z kim planujesz"),
     Step("budzet", "Miesięczny budżet", "Budżet", ":material/payments:", "Ile zarabiasz, wydajesz i odkładasz"),
     Step("majatek", "Co już masz", "Majątek", ":material/savings:", "Oszczędności i konta"),
-    Step("konta", "Konta i inne aktywa", "Konta", ":material/account_balance:", "IKE, IKZE, PPK, złoto, wynajem",
+    Step("konta", "Konta i inne aktywa", "Konta", ":material/account_balance:", "IKE, IKZE, PPK, obligacje, złoto, wynajem",
          lambda d: d.mode == "full" and bool(d.owned)),
     Step("cel", "Twój cel", "Cel", ":material/flag:", "Kiedy i za ile chcesz żyć"),
     Step("ryzyko", "Ryzyko i portfel", "Ryzyko", ":material/donut_large:", "Jak zniesiesz wahania"),
@@ -176,6 +195,8 @@ KIND_INFO = {
     "ppk": ("PPK", ":material/work:", "Program w pracy: dopłaca pracodawca i państwo. Dostęp od 60. roku życia."),
     "ppe": ("PPE", ":material/business_center:", "Program emerytalny opłacany przez pracodawcę. Wypłata bez podatku od 60 lat."),
     "oki": ("OKI", ":material/account_balance_wallet:", "Osobiste konto inwestycyjne (od 2027): bez Belki, mały podatek od wartości."),
+    "bonds": ("Obligacje skarbowe", ":material/receipt:",
+              "Obligacje detaliczne Skarbu Państwa (np. EDO, COI, ROR). Pewne odsetki, część chroni przed inflacją."),
     "metals": ("Złoto i srebro", ":material/diamond:", "Sztabki i monety inwestycyjne."),
     "rental": ("Mieszkanie na wynajem", ":material/home_work:", "Stały dochód z najmu."),
 }
@@ -330,6 +351,8 @@ def sync_accounts(d: WizardDraft) -> None:
     for kind in ACCOUNT_KINDS:
         if kind in d.owned and not any(a.kind == kind for a in d.accounts):
             d.accounts.append(default_account(kind, "self", d))
+    if "bonds" in d.owned and not d.bonds:
+        d.bonds.append(BondAnswer())
 
 
 def default_account(kind: str, owner: str, d: WizardDraft) -> AccountAnswer:
@@ -364,7 +387,7 @@ def issues(d: WizardDraft) -> list[Issue]:
                          "Chcesz odkładać więcej, niż zostaje Ci po wydatkach. Obliczenia przyjmą najwyżej tyle, ile zostaje."))
     if d.mode == "full" and d.own_on_accounts() > d.invest_total + 1e-6:
         out.append(Issue("konta", "warning",
-                         "Wpłaty na konta są wyższe niż kwota, którą chcesz odkładać. Zwiększ ją w kroku „Miesięczny budżet”."))
+                         "Wpłaty na konta i obligacje są wyższe niż kwota, którą chcesz odkładać. Zwiększ ją w kroku „Miesięczny budżet”."))
     for a in d.active_accounts():
         if a.kind == "ike" and a.monthly_own > IKE_LIMIT_MONTHLY + 1:
             out.append(Issue("konta", "warning", "Na IKE możesz wpłacić najwyżej 28 260 zł rocznie (ok. 2 355 zł miesięcznie)."))
@@ -392,6 +415,10 @@ def draft_from_scenario(s: Scenario, **overrides) -> WizardDraft:
     pension = incomes[0] if incomes else None
     partner = incomes[1] if len(incomes) > 1 else None
     owned = sorted({a.kind for a in hh.accounts if a.enabled and a.kind in ACCOUNT_KINDS}) if hh.enabled else []
+    bond_answers = [BondAnswer(code=b.code, owner=b.owner, value=b.value, monthly=b.monthly_purchase)
+                    for b in hh.bonds.active(hh.joint_planning) if b.wrapper == "none"] if hh.enabled else []
+    if bond_answers:
+        owned.append("bonds")
     if hh.enabled and hh.metals.value + hh.metals.monthly_purchase > 0:
         owned.append("metals")
     if hh.enabled and hh.rental.enabled:
@@ -406,8 +433,8 @@ def draft_from_scenario(s: Scenario, **overrides) -> WizardDraft:
         age=p.current_age, with_partner=hh.enabled and hh.joint_planning, partner_age=hh.spouse_age,
         self_employed=hh.self_employed,
         income=p.monthly_net_income, expenses=p.monthly_expenses,
-        invest_total=p.monthly_contribution + sum(a.monthly_own for a in accounts),
-        savings=p.initial_capital, owned=owned, accounts=accounts,
+        invest_total=p.monthly_contribution + sum(a.monthly_own for a in accounts) + sum(b.monthly for b in bond_answers),
+        savings=p.initial_capital, owned=owned, accounts=accounts, bonds=bond_answers,
         metals_value=hh.metals.value, metals_monthly=hh.metals.monthly_purchase,
         rent_gross=hh.rental.monthly_gross or 2_500.0, rent_costs=hh.rental.monthly_costs,
         fire_mode=f.mode, fire_age=p.fire_age, stop_when_ready=f.retirement_rule == RetirementRule.WHEN_TARGET_REACHED,
@@ -464,15 +491,20 @@ def build_scenario(d: WizardDraft, base: Scenario) -> Scenario:
     accounts = [WrapperAccount(kind=a.kind, owner=a.owner, balance=a.balance, monthly_own=a.monthly_own,
                                monthly_employer=a.monthly_employer if a.kind in WITH_EMPLOYER else 0.0)
                 for a in d.active_accounts()]
+    # bonds held in IKE are edited on the "Majątek i konta" page – keep them as they are
+    kept_bonds = [b for b in s.household.bonds.holdings if b.wrapper == "ike"] if d.start_from == "active" else []
+    bonds = kept_bonds + [BondHolding(code=b.code, owner=b.owner, value=b.value, monthly_purchase=b.monthly)
+                          for b in d.active_bonds()]
     has_metals = d.mode == "full" and "metals" in d.owned
     has_rent = d.mode == "full" and "rental" in d.owned
     hh.update(
-        enabled=bool(d.with_partner or accounts or has_metals or has_rent),
+        enabled=bool(d.with_partner or accounts or bonds or has_metals or has_rent),
         joint_planning=d.with_partner, spouse_age=d.partner_age, self_employed=d.self_employed,
         accounts=accounts,
         metals=PreciousMetals.model_validate({**s.household.metals.model_dump(),
                                                "value": d.metals_value if has_metals else 0.0,
                                                "monthly_purchase": d.metals_monthly if has_metals else 0.0}),
+        bonds={**s.household.bonds.model_dump(), "holdings": [b.model_dump() for b in bonds]},
         rental=RentalIncome.model_validate({**s.household.rental.model_dump(), "enabled": has_rent,
                                             "monthly_gross": d.rent_gross, "monthly_costs": d.rent_costs,
                                             "start_age": d.age}),

@@ -13,6 +13,7 @@ from components.charts import accumulation_chart
 from components.formatting import fmt_age, fmt_money, fmt_pct, nearest, years_pl
 from components.layout import page_header
 from components.theme import ICONS
+from core.bonds import describe
 from core.models import FireMode, PortfolioConfig, Scenario
 from services import analytics, catalog, state
 from services import wizard as wz
@@ -179,8 +180,8 @@ def step_budget() -> None:
 
 def step_assets() -> None:
     st.subheader("Co już masz?", anchor=False)
-    help_txt = ("Zwykły rachunek maklerski, fundusze, obligacje, lokaty odkładane na przyszłość."
-                + (" Bez IKE/IKZE/PPK – te dodasz za chwilę." if d.mode == "full" else ""))
+    help_txt = ("Zwykły rachunek maklerski, fundusze, lokaty odkładane na przyszłość."
+                + (" Bez IKE/IKZE/PPK i obligacji skarbowych – te dodasz za chwilę." if d.mode == "full" else " Także obligacje skarbowe."))
     ui.bind(st.number_input, "Ile masz już odłożone lub zainwestowane?", d, "savings", min_value=0.0, max_value=1e10, step=5_000.0,
             format="%.0f", icon=":material/account_balance_wallet:", help=help_txt)
     st.caption("Nie wliczaj mieszkania, w którym mieszkasz, ani poduszki finansowej na nagłe wydatki.")
@@ -225,6 +226,36 @@ def _account_card(a: wz.AccountAnswer) -> None:
                     help="PPK: zwykle 1,5% pensji brutto. PPE: do 7% pensji brutto. Sprawdzisz na pasku wypłaty.")
 
 
+def _bonds_card() -> None:
+    name, icon, text = wz.KIND_INFO["bonds"]
+    with st.container(border=True):
+        st.markdown(f"{icon} **{name}**", help=text)
+        for b in list(d.bonds):
+            if b.owner == "spouse" and not d.with_partner:
+                continue
+            cols = st.columns([3, 2, 2, 1] if not d.with_partner else [3, 2, 2, 2, 1], vertical_alignment="bottom")
+            ui.bind(cols[0].selectbox, "Rodzaj", b, "code", key=f"bond_{b.uid}_code", options=list(wz.BOND_LABELS),
+                    format_func=wz.BOND_LABELS.get, help=describe(b.code))
+            ui.bind(cols[1].number_input, "Ile są warte teraz (zł)", b, "value", key=f"bond_{b.uid}_val", min_value=0.0, max_value=1e9,
+                    step=1_000.0, format="%.0f", help="Wartość z odsetkami – znajdziesz ją na rachunku obligacji w PKO BP lub Pekao.")
+            ui.bind(cols[2].number_input, "Dokupujesz / mies. (zł)", b, "monthly", key=f"bond_{b.uid}_mon", min_value=0.0,
+                    max_value=1e6, step=100.0, format="%.0f")
+            if d.with_partner:
+                ui.bind(cols[3].selectbox, "Czyje", b, "owner", key=f"bond_{b.uid}_own", options=["self", "spouse"],
+                        format_func={"self": "Moje", "spouse": "Partnera"}.get)
+            if cols[-1].button("", icon=ICONS["delete"], key=f"ui_wz_del_bond_{b.uid}", type="tertiary", help="Usuń te obligacje"):
+                d.bonds = [x for x in d.bonds if x.uid != b.uid]
+                if not d.bonds:
+                    d.owned = [k for k in d.owned if k != "bonds"]
+                    st.session_state.pop(ui.PREFIX + "owned", None)
+                st.rerun()
+        if st.button("Dodaj inny rodzaj obligacji", icon=":material/add:", key="ui_wz_add_bond", type="tertiary"):
+            d.bonds.append(wz.BondAnswer(code="COI" if any(x.code == "EDO" for x in d.bonds) else "EDO"))
+            st.rerun()
+        st.caption("Odsetki liczymy według obecnej oferty Ministerstwa Finansów, z podatkiem Belki (19%). "
+                   "Obligacje indeksowane (COI, EDO, ROS, ROD) rosną z inflacją. Oprocentowanie zmienisz na stronie „Majątek i konta”.")
+
+
 def step_accounts() -> None:
     st.subheader("Twoje konta i inne aktywa", anchor=False)
     st.caption("Podaj, ile jest na kontach i ile co miesiąc na nie wpłacasz. Jeśli nie znasz dokładnych kwot, wpisz przybliżone.")
@@ -237,9 +268,11 @@ def step_accounts() -> None:
     own = d.own_on_accounts()
     if own > 0:
         share = min(own / d.invest_total, 1.0) if d.invest_total > 0 else 1.0
-        st.progress(share, text=f"Z {fmt_money(d.invest_total)} miesięcznie **{fmt_money(own)}** idzie na konta, "
+        st.progress(share, text=f"Z {fmt_money(d.invest_total)} miesięcznie **{fmt_money(own)}** idzie na konta i obligacje, "
                                 f"**{fmt_money(d.main_contribution())}** na zwykły rachunek inwestycyjny.")
 
+    if "bonds" in d.owned:
+        _bonds_card()
     if "metals" in d.owned:
         with st.container(border=True):
             st.markdown(f"{wz.KIND_INFO['metals'][1]} **Złoto i srebro**")
@@ -426,7 +459,9 @@ def step_summary() -> None:
                     ("Portfel: bez zmian" if prof == "keep" else "Portfel domyślny – nie wybrano profilu")]),
     ]
     if d.mode == "full":
-        cards.insert(3, ("konta", [f"{len(d.active_accounts())} kont, wpłaty {fmt_money(d.own_on_accounts())}/mies."]
+        n_bonds = len(d.active_bonds())
+        cards.insert(3, ("konta", [f"{len(d.active_accounts())} kont" + (f" i {n_bonds} × obligacje" if n_bonds else "")
+                                   + f", wpłaty {fmt_money(d.own_on_accounts())}/mies."]
                          if d.owned else ["Brak dodatkowych kont"]))
         cards.append(("wydarzenia", [e.name for e in d.events][:3] or ["Bez dużych wydarzeń"]))
     cards = [c for c in cards if c[0] in keys]

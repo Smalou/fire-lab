@@ -1,4 +1,4 @@
-"""Strona – Majątek i konta: gospodarstwo domowe, IKE/IKZE/PPK/PPE/OKI, kruszce, wynajem."""
+"""Strona – Majątek i konta: gospodarstwo domowe, IKE/IKZE/PPK/PPE/OKI, obligacje skarbowe, kruszce, wynajem."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header
 from components.theme import ICONS
 from components.validation import polish_errors
+from core import bonds as bond_model
 from core.accounts import KIND_LABELS, OWNER_LABELS, build_accounts
 from core.fire import build_plan
 from core.models import HouseholdSettings
@@ -21,7 +22,8 @@ from services import analytics, state
 state.init()
 s = state.active()
 page_header("Majątek i konta",
-            "Majątek gospodarstwa domowego poza portfelem głównym: konta IKE, IKZE, PPK, PPE, OKI, kruszce i wynajem – "
+            "Majątek gospodarstwa domowego poza portfelem głównym: konta IKE, IKZE, PPK, PPE, OKI, obligacje skarbowe, kruszce "
+            "i wynajem – "
             "z wiekiem dostępu i podatkami.")
 ctx = analytics.get_context(s)
 data_badge(ctx)
@@ -46,8 +48,9 @@ with st.form("household_form"):
     enabled = st.toggle("Uwzględniaj majątek poza portfelem głównym w obliczeniach", value=hh.enabled,
                         help="Po włączeniu wszystkie strony (planer, Monte Carlo, życie po FIRE) liczą majątek po podatkach "
                              "i respektują wiek dostępu do kont emerytalnych.")
-    t_house, t_acc, t_metal, t_rent, t_tax = st.tabs(
-        [":material/family_restroom: Gospodarstwo", ":material/account_balance: Konta", ":material/diamond: Kruszce",
+    t_house, t_acc, t_bonds, t_metal, t_rent, t_tax = st.tabs(
+        [":material/family_restroom: Gospodarstwo", ":material/account_balance: Konta", ":material/receipt: Obligacje skarbowe",
+         ":material/diamond: Kruszce",
          ":material/home_work: Wynajem", ":material/gavel: Podatki i limity"])
     with t_house:
         c1, c2, c3 = st.columns(3)
@@ -94,6 +97,54 @@ with st.form("household_form"):
         with st.expander("Zasady poszczególnych kont", icon=":material/help:"):
             for k in KINDS:
                 st.markdown(f"- **{KIND_LABELS[k]}** – {KIND_HELP[k]}")
+    with t_bonds:
+        bs = hh.bonds
+        st.caption("Obligacje detaliczne Skarbu Państwa. Podaj obecną wartość (z odsetkami, np. z rachunku w PKO BP / Pekao) "
+                   "i ile dokupujesz co miesiąc do FIRE. Kwoty realne, w dzisiejszych złotych.")
+        bond_df = pd.DataFrame(
+            [{"Aktywne": b.enabled, "Seria": b.code, "Właściciel": b.owner, "W IKE": b.wrapper == "ike", "Wartość (PLN)": b.value,
+              "Dokupujesz (PLN/mies.)": b.monthly_purchase} for b in bs.holdings],
+            columns=["Aktywne", "Seria", "Właściciel", "W IKE", "Wartość (PLN)", "Dokupujesz (PLN/mies.)"],
+        )
+        bond_edit = st.data_editor(
+            bond_df, num_rows="dynamic", hide_index=True, width="stretch", key="ui_bonds_editor",
+            column_config={
+                "Aktywne": st.column_config.CheckboxColumn(default=True),
+                "Seria": st.column_config.SelectboxColumn(options=list(bond_model.BOND_CODES), required=True, default="EDO",
+                                                          format_func=lambda c: bond_model.BOND_TYPES[c]["label"]),
+                "Właściciel": st.column_config.SelectboxColumn(options=["self", "spouse"], required=True, default="self",
+                                                               format_func=OWNER_LABELS.get),
+                "W IKE": st.column_config.CheckboxColumn(default=False, help="IKE-Obligacje: bez podatku Belki przy wypłacie od "
+                                                                             f"{tx.ike_access_age}. roku życia; wpłaty liczą się do limitu IKE."),
+                "Wartość (PLN)": st.column_config.NumberColumn(min_value=0, step=1000, default=0, format="localized"),
+                "Dokupujesz (PLN/mies.)": st.column_config.NumberColumn(min_value=0, step=100, default=0, format="localized"),
+            },
+        )
+        st.markdown(f"**Założenia oprocentowania** (oferta: {bond_model.OFFER_DATE}; bez danych na żywo – możesz je zmienić)")
+        c1, c2, c3 = st.columns(3)
+        bond_nbp = c1.number_input("Stopa referencyjna NBP w długim okresie (%)", 0.0, 30.0, bs.nbp_rate * 100, 0.25, format="%.2f",
+                                   help=f"Wyznacza oprocentowanie ROR i DOR. Obecnie {bond_model.NBP_REFERENCE_RATE * 100:.2f}%.".replace(".", ","))
+        own_cpi = c2.toggle("Własna inflacja dla obligacji indeksowanych", value=bs.cpi is not None,
+                            help=f"Domyślnie COI, EDO, ROS i ROD liczymy z inflacją scenariusza ({fmt_pct(s.profile.inflation, 1)}).")
+        bond_cpi = c2.number_input("Inflacja CPI (%)", -5.0, 30.0, (bs.cpi if bs.cpi is not None else s.profile.inflation) * 100, 0.25,
+                                   format="%.2f", disabled=not own_cpi)
+        bond_roll = c3.toggle("Po wykupie odnawiaj w tej samej serii", value=bs.rollover,
+                              help="Wyłączone: po zapadalności pieniądze leżą bez odsetek (0% nominalnie), więc tracą na inflacji.")
+        rate_df = pd.DataFrame(
+            [{"Seria": c, "Oprocentowanie 1. okresu (%)": bs.rates[c].first_rate * 100, "Marża (%)": bs.rates[c].margin * 100,
+              "Opłata za wykup (zł / 100 zł)": bs.rates[c].early_fee} for c in bond_model.BOND_CODES])
+        with st.expander("Oprocentowanie poszczególnych serii", icon=":material/percent:"):
+            rate_edit = st.data_editor(
+                rate_df, hide_index=True, width="stretch", key="ui_bond_rates_editor", disabled=["Seria"],
+                column_config={
+                    "Oprocentowanie 1. okresu (%)": st.column_config.NumberColumn(min_value=0.0, max_value=30.0, step=0.05, format="%.2f"),
+                    "Marża (%)": st.column_config.NumberColumn(min_value=0.0, max_value=20.0, step=0.05, format="%.2f",
+                                                               help="Nad inflacją (COI, EDO, ROS, ROD) lub nad stopą NBP (ROR, DOR)."),
+                    "Opłata za wykup (zł / 100 zł)": st.column_config.NumberColumn(min_value=0.0, max_value=20.0, step=0.1, format="%.2f"),
+                },
+            )
+            for c in bond_model.BOND_CODES:
+                st.markdown(f"- **{c}** – {bond_model.describe(c)}")
     with t_metal:
         m = hh.metals
         c1, c2 = st.columns(2)
@@ -179,12 +230,26 @@ if submitted:
                 "balance": float(row["Saldo (PLN)"] or 0), "basis": None if pd.isna(basis) else float(basis),
                 "monthly_own": float(row["Wpłata własna (PLN/mies.)"] or 0),
                 "monthly_employer": float(row["Wpłata pracodawcy (PLN/mies.)"] or 0)})
+        holdings = []
+        for _, row in bond_edit.iterrows():
+            if pd.isna(row["Seria"]):
+                continue
+            holdings.append({
+                "enabled": bool(row["Aktywne"]) if not pd.isna(row["Aktywne"]) else True, "code": row["Seria"],
+                "owner": row["Właściciel"] if not pd.isna(row["Właściciel"]) else "self",
+                "wrapper": "ike" if (not pd.isna(row["W IKE"]) and bool(row["W IKE"])) else "none",
+                "value": float(row["Wartość (PLN)"] or 0), "monthly_purchase": float(row["Dokupujesz (PLN/mies.)"] or 0)})
+        rates = {row["Seria"]: {"first_rate": float(row["Oprocentowanie 1. okresu (%)"] or 0) / 100,
+                                "margin": float(row["Marża (%)"] or 0) / 100,
+                                "early_fee": float(row["Opłata za wykup (zł / 100 zł)"] or 0)} for _, row in rate_edit.iterrows()}
         new_hh = HouseholdSettings.model_validate({
             "enabled": enabled, "joint_planning": joint, "spouse_age": int(spouse_age), "self_employed": self_emp,
             "spouse_self_employed": spouse_emp, "main_account_taxable": main_tax, "main_account_basis_share": basis_share,
             "accounts": accounts,
             "metals": {"value": metal_val, "monthly_purchase": metal_buy, "sale_cost": metal_spread,
                        "manual_real_return": metal_ret / 100, "manual_volatility": metal_vol / 100},
+            "bonds": {"holdings": holdings, "nbp_rate": bond_nbp / 100, "cpi": bond_cpi / 100 if own_cpi else None,
+                      "rollover": bond_roll, "rates": rates},
             "rental": {"enabled": rent_on, "monthly_gross": rent_gross, "monthly_costs": rent_costs, "vacancy_rate": rent_vac,
                        "tax_rate": rent_tax / 100, "start_age": int(rent_start), "end_age": int(rent_end) or None,
                        "reinvest_share": rent_reinv},
@@ -205,7 +270,7 @@ if submitted:
 
 if not hh.enabled:
     st.info("Majątek poza portfelem głównym nie jest uwzględniany. Włącz przełącznik powyżej i zapisz, aby planer, Monte Carlo "
-            "i analiza wypłat uwzględniały konta, kruszce i wynajem.", icon=ICONS["info"])
+            "i analiza wypłat uwzględniały konta, obligacje, kruszce i wynajem.", icon=ICONS["info"])
     st.stop()
 if not context_guard(ctx):
     st.stop()
@@ -225,16 +290,17 @@ locked_now = sum(now[2 + k] for k in range(ap.n) if ap.access_month[k] > 0 or ap
 fire_m = (prof.fire_age - prof.current_age) * 12
 access = {}
 for k in range(ap.n):
-    if ap.access_month[k] > 0 and ap.kinds[k] not in ("taxable", "oki", "metals"):
+    if ap.access_month[k] > 0 and ap.kinds[k] not in ("taxable", "oki", "metals", "bonds"):
         a_age = prof.current_age + ap.access_month[k] / 12
         access.setdefault(f"{ap.labels[k]} – {fmt_age(a_age)}", a_age)
-locked_at_fire = [k for k in range(ap.n) if ap.access_month[k] > fire_m and ap.kinds[k] in ("ike", "ikze", "ppk", "ppe")]
+locked_at_fire = [k for k in range(ap.n) if ap.access_month[k] > fire_m and ap.kinds[k] in ("ike", "ikze", "ppk", "ppe", "bonds_ike")]
 first_unlock = min((ap.access_month[k] for k in locked_at_fire), default=None)
 
 c1, c2, c3, c4 = st.columns(4)
 with c1:
     kpi("Majątek netto dziś", fmt_money(now.sum(), compact=True), icon=":material/account_balance:",
-        help="Po odliczeniu podatków, które trzeba by zapłacić przy wypłacie (Belka od zysku, 10% IKZE, spread kruszców).")
+        help="Po odliczeniu podatków, które trzeba by zapłacić przy wypłacie (Belka od zysku, 10% IKZE, spread kruszców, "
+             "opłata za wcześniejszy wykup obligacji).")
 with c2:
     kpi("W tym zablokowane", fmt_money(locked_now, compact=True), delta=fmt_pct(locked_now / now.sum() if now.sum() else 0, 0) + " majątku",
         delta_color="off", help="IKE, IKZE, PPK i PPE przed wiekiem dostępu.")
@@ -255,7 +321,7 @@ with c4:
     kpi("Płynne środki w chwili FIRE", fmt_money(liquid_fire, compact=True),
         delta=("wystarczą na pomost" if ok else f"brakuje {fmt_money(bridge - liquid_fire, compact=True)}"),
         delta_color="off" if ok else "inverse",
-        help="Portfel główny, gotówka, OKI, rachunki opodatkowane i kruszce na ścieżce deterministycznej.")
+        help="Portfel główny, gotówka, OKI, rachunki opodatkowane, obligacje poza IKE i kruszce na ścieżce deterministycznej.")
 
 for msg in ap.capped:
     st.warning(msg, icon=ICONS["warning"])
@@ -290,7 +356,9 @@ for k in range(ap.n):
                                            "ikze": fmt_pct(ap.flat_tax[k], 0) + " od kwoty",
                                            "ppk": "0% (25% + 120 rat)", "ppe": "0%",
                                            "oki": f"{fmt_pct(tx.oki_value_tax, 2)} rocznie od wartości",
-                                           "metals": f"0%, spread {fmt_pct(ap.sale_cost[k], 0)}"}[ap.kinds[k]],
+                                           "metals": f"0%, spread {fmt_pct(ap.sale_cost[k], 0)}",
+                                           "bonds": f"Belka od odsetek, wykup {fmt_pct(ap.sale_cost[k], 1)}",
+                                           "bonds_ike": f"0% (wcześniej Belka), wykup {fmt_pct(ap.sale_cost[k], 1)}"}[ap.kinds[k]],
                  "Wartość w chwili FIRE": res.bucket_wealth[0, 2 + k, fire_y],
                  "Wartość na końcu": res.bucket_wealth[0, 2 + k, -1]})
 if rows:
@@ -300,6 +368,27 @@ if rows:
                  hide_index=True, width="stretch")
     st.caption("Wpłaty miesięczne zawierają składki pracodawcy i dopłatę państwa (PPK) po zastosowaniu limitów. "
                "Wartości po podatkach, realnie.")
+active_bonds = hh.bonds.active(hh.joint_planning)
+if active_bonds:
+    bs = hh.bonds
+    cpi = s.profile.inflation if bs.cpi is None else bs.cpi
+    brows = []
+    for code in dict.fromkeys(b.code for b in active_bonds):
+        rate = bs.rates[code]
+        kw = dict(first_rate=rate.first_rate, margin=rate.margin, nbp_rate=bs.nbp_rate, cpi=cpi, rollover=bs.rollover)
+        yrs = max(10, bond_model.BOND_TYPES[code]["term"] // 12)
+        net = bond_model.effective_annual(code, yrs, tax=tx.belka_rate, **kw)
+        gross = bond_model.effective_annual(code, yrs, tax=0.0, **kw)
+        brows.append({"Seria": bond_model.BOND_TYPES[code]["label"], "Średnio rocznie brutto": gross, "Po podatku Belki": net,
+                      "Realnie po podatku": (1 + net) / (1 + s.profile.inflation) - 1, "W IKE realnie": (1 + gross) / (1 + s.profile.inflation) - 1})
+    with st.container(border=True):
+        st.markdown("**Obligacje skarbowe – średnia roczna stopa zwrotu** (10 lat albo pełny okres, jeśli dłuższy)")
+        st.dataframe(polish_frame(pd.DataFrame(brows), pct=["Średnio rocznie brutto", "Po podatku Belki", "Realnie po podatku",
+                                                          "W IKE realnie"]),
+                     hide_index=True, width="stretch")
+        st.caption(f"Założenia: stopa NBP {fmt_pct(bs.nbp_rate, 2)}, inflacja dla obligacji indeksowanych {fmt_pct(cpi, 1)}, "
+                   f"{'odnawianie po wykupie' if bs.rollover else 'bez odnawiania po wykupie'}. "
+                   "Wartości przed opłatą za wcześniejszy wykup.")
 if hh.rental.enabled:
     st.caption(f"Dochód z wynajmu netto: {fmt_money(hh.rental.monthly_net)}/mies. "
                f"(czynsz {fmt_money(hh.rental.monthly_gross)} × (1 − pustostany {fmt_pct(hh.rental.vacancy_rate, 0)}) × "
@@ -308,10 +397,16 @@ if hh.rental.enabled:
 with st.expander("Kolejność wypłat i uproszczenia modelu", icon=":material/menu_book:"):
     st.markdown(
         "**Kolejność wypłat po FIRE:** bufor gotówkowy (po roku ze stratą) → portfel główny → gotówka → rachunki opodatkowane → "
-        "OKI → kruszce → IKE → PPE → IKZE; PPK wypłaca się automatycznie (25% + 120 rat) do portfela głównego od 60. roku życia. "
+        "obligacje skarbowe → OKI → kruszce → IKE (także IKE-Obligacje) → PPE → IKZE; PPK wypłaca się automatycznie (25% + 120 rat) do portfela głównego od 60. roku życia. "
         "Przed wiekiem dostępu IKE może być użyte jako ostatnie (z podatkiem Belki od zysku), jeśli to dopuszczono.\n\n"
-        "**Uproszczenia:** wszystkie konta inwestują w ten sam portfel (poza kruszcami); podstawa podatku Belki jest nominalna "
+        "**Uproszczenia:** wszystkie konta inwestują w ten sam portfel (poza kruszcami i obligacjami skarbowymi); podstawa podatku Belki jest nominalna "
         "(inflacja zmniejsza ją realnie); składka pracodawcy do PPK/PPE nie zwiększa PIT pracownika; limity IKE/IKZE stałe realnie; "
         "OKI – podatek od średniej z wartości na koniec miesięcy, kwota wolna stała realnie (ustawa: stała do 2029 r., potem indeksowana); "
-        "oboje małżonkowie przechodzą na FIRE jednocześnie; nie modelujemy wcześniejszej wypłaty z IKZE ani PPK."
+        "oboje małżonkowie przechodzą na FIRE jednocześnie; nie modelujemy wcześniejszej wypłaty z IKZE ani PPK.\n\n"
+        "**Obligacje skarbowe:** wartość rośnie według oprocentowania serii (stałe, stopa NBP + marża albo inflacja + marża), "
+        "po odliczeniu Belki od kuponów lub od skumulowanych odsetek przy wykupie. Obecne obligacje i każdy miesięczny zakup "
+        "traktujemy tak, jakby zaczynały nowy okres dziś; po wykupie są odnawiane w tej samej serii (bez dyskonta za zamianę). "
+        "Opłatę za wcześniejszy wykup odliczamy w pełnej wysokości przy każdej sprzedaży i w wycenie netto (w rzeczywistości nie "
+        "przekracza naliczonych odsetek i nie obowiązuje w dniu wykupu). Inflacja jest stała, więc realna ścieżka obligacji "
+        "jest taka sama we wszystkich symulacjach Monte Carlo."
     )

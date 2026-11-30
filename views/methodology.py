@@ -200,8 +200,9 @@ with tabs[8]:
 with tabs[9]:
     st.markdown("""
 Po włączeniu strony **Majątek i konta** silnik cyklu życia prowadzi osobne „kubełki” majątku: portfel główny, bufor gotówkowy,
-rachunki opodatkowane, IKE, IKZE, PPK, PPE, OKI i metale szlachetne. Wszystkie konta poza kruszcami inwestują w portfel scenariusza
-(ta sama stopa zwrotu i koszty), kruszce – zgodnie z ceną złota (wspólna symulacja z portfelem, więc korelacja jest zachowana).
+rachunki opodatkowane, IKE, IKZE, PPK, PPE, OKI, obligacje skarbowe i metale szlachetne. Wszystkie konta poza kruszcami
+i obligacjami skarbowymi inwestują w portfel scenariusza (ta sama stopa zwrotu i koszty), kruszce – zgodnie z ceną złota (wspólna
+symulacja z portfelem, więc korelacja jest zachowana), obligacje skarbowe – według oprocentowania serii (ścieżka deterministyczna).
 Cel FIRE porównywany jest z **majątkiem netto po podatkach należnych przy wypłacie**.
 
 | Konto | Dostęp | Podatek przy wypłacie | Uwagi (stan prawny 2026) |
@@ -213,6 +214,7 @@ Cel FIRE porównywany jest z **majątkiem netto po podatkach należnych przy wyp
 | PPE | od 60 lat | 0% | składka pracodawcy do 7% wynagrodzenia |
 | OKI | zawsze (od 2027) | brak podatku Belki | podatek od wartości 0,85% (2027) od średniej ponad 100 000 zł |
 | Kruszce | zawsze | 0% po 6 mies. | sprzedaż po cenie skupu (spread) |
+| Obligacje skarbowe | zawsze | 19% od odsetek (pobierane przy kuponie / wykupie) | opłata za wcześniejszy wykup; w IKE-Obligacje jak IKE |
 """)
     st.markdown("**Podatek Belki przy częściowej sprzedaży** – zysk przypada na sprzedawaną część proporcjonalnie (metoda średniej "
                 "ceny nabycia), a podstawa kosztowa w ujęciu realnym maleje z inflacją:")
@@ -220,8 +222,32 @@ Cel FIRE porównywany jest z **majątkiem netto po podatkach należnych przy wyp
     st.markdown("**OKI** – roczny podatek od średniej wartości aktywów; kwota wolna dotyczy tylko udziału *q* aktywów kwalifikowanych:")
     st.latex(r"T_{OKI} = \tau_{OKI}\left[\max(q\,\bar V - K, 0) + (1-q)\,\bar V\right]")
     st.markdown("""
-**Kolejność wypłat:** bufor gotówkowy (po roku ze stratą) → portfel główny → gotówka → rachunki opodatkowane → OKI → kruszce →
-IKE → PPE → IKZE. PPK jest wypłacane automatycznie do portfela głównego od 60. roku życia (o ile nastąpiło już FIRE).
+**Obligacje skarbowe** (oferta MF z listopada 2026, parametry edytowalne – aplikacja nie pobiera danych na żywo):
+
+| Seria | Okres | Oprocentowanie | Odsetki | Opłata za wykup (zł / 100 zł) |
+|---|---|---|---|---|
+| OTS | 3 mies. | stałe 2,00% | przy wykupie | — |
+| ROR | 1 rok | stopa ref. NBP + 0,00% (1. mies. 4,00%) | co miesiąc | 0,50 |
+| DOR | 2 lata | stopa ref. NBP + 0,15% (1. mies. 4,15%) | co miesiąc | 0,70 |
+| TOS | 3 lata | stałe 4,40% | kapitalizacja | 1,00 |
+| COI | 4 lata | 1. rok 4,75%, potem CPI + 1,50% | co rok | 2,00 |
+| EDO | 10 lat | 1. rok 5,35%, potem CPI + 2,00% | kapitalizacja | 3,00 |
+| ROS | 6 lat (800+) | 1. rok 5,00%, potem CPI + 2,00% | kapitalizacja | 2,00 |
+| ROD | 12 lat (800+) | 1. rok 5,60%, potem CPI + 2,50% | kapitalizacja | 3,00 |
+
+Dla obligacji z kuponem podatek Belki pobierany jest od każdej wypłaty odsetek, a resztę reinwestujemy. Dla obligacji
+kapitalizowanych wartość po podatku w miesiącu *m* okresu to:
+""")
+    st.latex(r"W_m = P\left(1 + (1-\tau)\left(\prod_{i\le m}(1+r_i) - 1\right)\right),\qquad r_{rok\,k}=\begin{cases}r_1 & k=1\\ \max(\pi,0)+\mu & k>1\end{cases}")
+    st.markdown("""
+Po wykupie kwota netto jest odnawiana w tej samej serii. Obecne obligacje i każdy zakup traktujemy jak nowy okres od dziś
+(premia za 1. rok starszych obligacji jest pomijana); inflacja i stopa NBP są stałe w czasie, więc realna ścieżka obligacji jest
+taka sama na wszystkich ścieżkach Monte Carlo (obligacje zmniejszają zmienność majątku, ale nie oddają ryzyka zmiany inflacji).
+Opłata za wcześniejszy wykup jest odliczana w pełnej wysokości przy sprzedaży i w wycenie netto (w rzeczywistości nie przekracza
+naliczonych odsetek). Źródło: listy emisyjne MF, obligacjeskarbowe.pl.
+
+**Kolejność wypłat:** bufor gotówkowy (po roku ze stratą) → portfel główny → gotówka → rachunki opodatkowane → obligacje skarbowe →
+OKI → kruszce → IKE (w tym IKE-Obligacje) → PPE → IKZE. PPK jest wypłacane automatycznie do portfela głównego od 60. roku życia (o ile nastąpiło już FIRE).
 Przed wiekiem dostępu – jeśli dopuszczono – IKE służy jako ostateczne źródło (zwrot z podatkiem od zysku).
 
 **Luka płynnościowa** – zdarzenie, w którym po FIRE wydatki nie są pokryte (poniżej minimalnego poziomu), choć część majątku jest
