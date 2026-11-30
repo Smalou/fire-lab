@@ -237,3 +237,33 @@ def test_flat_withdrawal_tax_is_ignored_with_household_accounts():
         plan = build_plan(s, 0.0)
         out.append(run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal).terminal_wealth[0])
     assert out[0] == pytest.approx(out[1])
+
+
+def test_oki_rate_follows_the_act_from_2028():
+    from datetime import date
+
+    from core.accounts import oki_rate_path
+
+    tx = TaxRules()
+    r = oki_rate_path(tx, 0.0375, 30, today=date(2026, 12, 1))
+    assert r[0] == pytest.approx(0.0085) and r[12] == pytest.approx(0.0085)  # Dec 2026 … Dec 2027
+    assert r[13] == pytest.approx(0.19 * 0.0375)  # Jan 2028
+    assert oki_rate_path(tx, 0.0, 30, today=date(2026, 12, 1))[20] == pytest.approx(0.001)  # floor 0.1%
+    flat = oki_rate_path(tx.model_copy(update={"oki_rate_from_nbp": False}), 0.0375, 30, today=date(2026, 12, 1))
+    assert (flat == 0.0085).all()
+
+
+def test_household_contributions_are_limited_by_savings_capacity():
+    """Own payments to IKE/bonds/metals share the same surplus as the main contribution."""
+    from core.fire import build_plan
+    from core.models import BondHolding, HouseholdSettings, InvestorProfile, Scenario, TreasuryBonds
+
+    prof = InvestorProfile(current_age=30, fire_age=50, life_horizon_age=90, monthly_net_income=10_000, monthly_expenses=7_000,
+                           monthly_contribution=2_000, income_growth_real=0.0, contribution_growth_real=0.0)
+    hh = HouseholdSettings(enabled=True, accounts=[WrapperAccount(kind="ike", monthly_own=2_000)],
+                           bonds=TreasuryBonds(holdings=[BondHolding(code="EDO", monthly_purchase=2_000)]))
+    plan = build_plan(Scenario(profile=prof, household=hh), 0.0)
+    own = plan.accounts.own_contributions.sum(axis=0)
+    assert own[0] == pytest.approx(3_000)  # 4 000 planned, surplus is 3 000 → scaled down
+    assert plan.contributions[0] == pytest.approx(0.0)  # nothing left for the main portfolio
+    assert plan.accounts.capped

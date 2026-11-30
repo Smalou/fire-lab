@@ -167,6 +167,9 @@ def download_yfinance(tickers: list[str], start: str | None, end: str | None) ->
     return out
 
 
+INCOMPLETE_MONTH_DAYS = 4  # weekends and month-end holidays are tolerated
+
+
 def prepare_monthly(
     adj_close: pd.DataFrame,
     close: pd.DataFrame | None,
@@ -193,6 +196,13 @@ def prepare_monthly(
             continue
         conv[c] = adj[c] * rate
     monthly = conv.resample("ME").last()
+    # a month that is still running (last quote well before its end) would enter as a full month – drop it
+    last_quote = conv.dropna(how="all").index.max() if not conv.empty else None
+    if last_quote is not None and not monthly.empty:
+        month_end = last_quote + pd.offsets.MonthEnd(0)
+        if (month_end - last_quote).days > INCOMPLETE_MONTH_DAYS and monthly.index[-1] == month_end.normalize():
+            monthly = monthly.iloc[:-1]
+            warnings.append(f"Pominięto niepełny miesiąc {last_quote:%m.%Y} (ostatnie notowanie {last_quote:%d.%m.%Y}).")
     # drop months before the first valid observation, keep internal gaps visible
     income = None
     if dividends is not None and close is not None and not dividends.empty:

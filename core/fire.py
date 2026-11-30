@@ -91,18 +91,46 @@ def required_capital(s: Scenario, expected_real_net_return: float | None = None)
     return FireTarget(mode, capital, spending, need, buffer, coast_today, comps, expl)
 
 
-def contribution_schedule(s: Scenario, n_months: int) -> tuple[np.ndarray, np.ndarray]:
-    """Real monthly contributions with real indexation, capped by savings capacity.
+def savings_capacity(s: Scenario, n_months: int) -> np.ndarray:
+    """Real monthly surplus of net income over expenses (what can be saved at most)."""
+    prof = s.profile
+    years = np.arange(n_months) // 12
+    return np.maximum(prof.monthly_net_income * (1 + prof.income_growth_real) ** years - prof.monthly_expenses, 0.0)
 
-    Returns (contributions, capped_flag) arrays of length n_months.
+
+def contribution_schedule(s: Scenario, n_months: int, other_savings: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Real monthly contributions to the main portfolio with real indexation, capped by savings capacity.
+
+    ``other_savings`` – own money already going to household accounts, bonds and metals each month; the main
+    contribution gets only what is left of the surplus. Returns (contributions, capped_flag) of length n_months.
     """
     prof = s.profile
     years = np.arange(n_months) // 12
     planned = prof.monthly_contribution * (1 + prof.contribution_growth_real) ** years
-    capacity = prof.monthly_net_income * (1 + prof.income_growth_real) ** years - prof.monthly_expenses
-    capacity = np.maximum(capacity, 0.0)
+    capacity = savings_capacity(s, n_months)
+    if other_savings is not None:
+        capacity = np.maximum(capacity - other_savings, 0.0)
     contrib = np.minimum(planned, capacity)
     return contrib, planned > capacity + 1e-9
+
+
+def _cap_household_savings(s: Scenario, ap, n_months: int) -> np.ndarray | None:
+    """Scale own contributions to household accounts down to the savings capacity; return what is left of them."""
+    if ap is None or ap.own_contributions is None or not ap.n:
+        return None
+    own = ap.own_contributions.sum(axis=0)
+    capacity = savings_capacity(s, n_months)
+    over = own > capacity + 1e-9
+    if over.any():
+        f = np.where(over, capacity / np.maximum(own, 1e-12), 1.0)
+        ap.contributions = ap.contributions - ap.own_contributions * (1.0 - f)[None, :]
+        if ap.ikze_refund is not None:
+            ap.main_extra = ap.main_extra - ap.ikze_refund * (1.0 - f)
+            ap.ikze_refund = ap.ikze_refund * f
+        ap.own_contributions = ap.own_contributions * f[None, :]
+        ap.capped.append("Wpłaty na konta, obligacje i metale przekraczają w niektórych latach nadwyżkę dochodu nad wydatkami – "
+                         "zmniejszono je proporcjonalnie do tej nadwyżki.")
+    return ap.own_contributions.sum(axis=0)
 
 
 def events_schedule(s: Scenario, n_months: int) -> np.ndarray:
@@ -138,7 +166,8 @@ def build_plan(s: Scenario, expected_real_net_return: float, cash_nominal_rate: 
     prof = s.profile
     n_months = (prof.life_horizon_age - prof.current_age) * 12
     target = required_capital(s, expected_real_net_return)
-    contrib, _ = contribution_schedule(s, n_months)
+    accounts = build_accounts(s, n_months)
+    contrib, _ = contribution_schedule(s, n_months, _cap_household_savings(s, accounts, n_months))
     other, barista = income_schedule(s, n_months)
     other = other + rental_schedule(s, n_months)  # rent counts as income once retired
     fire_month = (prof.fire_age - prof.current_age) * 12
@@ -168,7 +197,7 @@ def build_plan(s: Scenario, expected_real_net_return: float, cash_nominal_rate: 
         cash_real_monthly=cash_real_m,
         fee_monthly=float(annual_to_monthly(s.portfolio.management_fee)),
         inflation_annual=prof.inflation,
-        accounts=build_accounts(s, n_months),
+        accounts=accounts,
     )
 
 
@@ -240,5 +269,7 @@ def deterministic_projection(
             "phase": phase,
         }
     )
-    _, capped = contribution_schedule(s, plan.n_months)
+    other = plan.accounts.own_contributions.sum(axis=0) if plan.accounts is not None and plan.accounts.own_contributions is not None \
+        and plan.accounts.n else None
+    _, capped = contribution_schedule(s, plan.n_months, other)
     return DeterministicProjection(table, fire_age, required_capital(s, real_net), res, real, bool(capped[: plan.fire_month].any()))

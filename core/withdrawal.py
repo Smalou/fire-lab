@@ -59,6 +59,7 @@ def decumulation_plan(s: Scenario, start_capital: float, expected_real_net_retur
             basis=cap["bx"][0] * scale if ap.n else ap.basis,
             contributions=np.zeros((ap.n, n)),
             fixed_real=ap.fixed_real[:, offset:],
+            oki_value_tax=ap.oki_value_tax[offset:],
             sale_cost_path=ap.sale_cost_path[:, offset:] if ap.sale_cost_path is not None else None,
             own_contributions=np.zeros((ap.n, n)),
             ikze_refund=np.zeros(n),

@@ -147,3 +147,22 @@ def test_wizard_bonds_step_renders_and_saves():
     assert [b.code for b in at.session_state["wizard"]["draft"].bonds] == ["EDO", "COI"]
     s = wz.build_scenario(at.session_state["wizard"]["draft"], default_scenarios()[0])
     assert {b.code for b in s.household.bonds.holdings} == {"EDO", "COI"}
+
+
+def test_round_trip_keeps_income_streams_by_name():
+    """Regression: incomes were matched by position, so other streams were duplicated or replaced the pension."""
+    from core.models import IncomeSource
+
+    s = default_scenarios()[0].model_copy(deep=True)
+    s.fire.incomes = [IncomeSource(name="Praca dorywcza", monthly_amount=1_500, start_age=50, end_age=60),
+                      IncomeSource(name="Emerytura publiczna", monthly_amount=2_500, start_age=65)]
+    d = wz.draft_from_scenario(s)
+    assert d.pension == 2_500 and d.partner_pension == 0
+    out = wz.build_scenario(d, s)
+    by_name = {i.name: i.monthly_amount for i in out.fire.incomes}
+    assert by_name == {"Emerytura publiczna": 2_500, "Praca dorywcza": 1_500}
+
+
+def test_pit_bracket_estimated_from_income(base):
+    assert wz.build_scenario(wz.WizardDraft(income=6_000), base).household.taxes.pit_marginal_rate == 0.12
+    assert wz.build_scenario(wz.WizardDraft(income=14_000), base).household.taxes.pit_marginal_rate == 0.32

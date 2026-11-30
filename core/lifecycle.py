@@ -382,7 +382,7 @@ def run_lifecycle(
                     avg = oki_sum / 12.0
                     q = ap.oki_qualifying
                     base = np.maximum(q * avg - ap.oki_threshold, 0.0) + (1.0 - q) * avg
-                    tax = np.minimum(ap.oki_value_tax * base, x) * ap.is_oki[None, :]
+                    tax = np.minimum(ap.oki_value_tax[m] * base, x) * ap.is_oki[None, :]
                     x -= tax
                     bx = np.minimum(bx, x)
                     oki_sum[:] = 0.0

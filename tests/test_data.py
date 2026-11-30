@@ -99,3 +99,15 @@ def test_coverage_check_suggests_shorter_period_and_substitute():
     assert any("dopiero od" in m for m in chk.messages)
     tight = check_coverage(md, ["SYN_GLOBAL", "SYN_BONDS"], start="2024-06-01")
     assert not tight.ok
+
+
+def test_running_month_is_dropped():
+    adj, close, div, fx = _fake_daily()
+    cut = "2021-12-15"
+    monthly, income, warns = prepare_monthly(adj.loc[:cut], close.loc[:cut], div.loc[:cut], fx.loc[:cut],
+                                             {"SPY": "USD", "EUNL.DE": "EUR"}, "PLN")
+    assert monthly.index[-1] == pd.Timestamp("2021-11-30")
+    assert income.index[-1] == pd.Timestamp("2021-11-30")
+    assert any("niepełny miesiąc" in w for w in warns)
+    full, _, _ = prepare_monthly(adj, close, div, fx, {"SPY": "USD", "EUNL.DE": "EUR"}, "PLN")
+    assert full.index[-1] == pd.Timestamp("2021-12-31")

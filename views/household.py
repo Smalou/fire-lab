@@ -14,7 +14,7 @@ from components.layout import context_guard, data_badge, page_header
 from components.theme import ICONS
 from components.validation import polish_errors
 from core import bonds as bond_model
-from core.accounts import KIND_LABELS, OWNER_LABELS, build_accounts
+from core.accounts import KIND_LABELS, OWNER_LABELS, build_accounts, estimate_pit_marginal_rate
 from core.fire import build_plan
 from core.models import HouseholdSettings
 from services import analytics, state
@@ -40,7 +40,8 @@ KIND_HELP = {
     "ppk": f"Od {tx.ppk_access_age}. roku życia: 25% jednorazowo i 75% w 120 ratach – bez podatku. "
            "Wpłata podstawowa: 2% pracownik + 1,5% pracodawca; dopłata roczna państwa.",
     "ppe": f"Składka pracodawcy (do 7% pensji) i dobrowolna własna; wypłata bez podatku od {tx.ppe_access_age}. roku życia.",
-    "oki": f"Od 1.01.2027: bez podatku Belki; podatek od wartości {fmt_pct(tx.oki_value_tax, 2)} rocznie od średniej "
+    "oki": f"Od 1.01.2027: bez podatku Belki; podatek od wartości {fmt_pct(tx.oki_value_tax, 2)} w 2027 r., potem 19% stopy "
+           "referencyjnej NBP (min. 0,1%) rocznie od średniej "
            f"wartości ponad {fmt_money(tx.oki_exempt_threshold)} (aktywa kwalifikowane). Wypłaty w dowolnym momencie.",
 }
 
@@ -191,7 +192,11 @@ with st.form("household_form"):
         ikze_tax = c2.number_input("Podatek od wypłaty z IKZE (%)", 0.0, 50.0, tx.ikze_withdrawal_tax * 100, 1.0)
         pit = c3.selectbox("Krańcowa stawka PIT (zwrot za IKZE)", [0.12, 0.32, 0.19, 0.0],
                            index=[0.12, 0.32, 0.19, 0.0].index(tx.pit_marginal_rate) if tx.pit_marginal_rate in (0.12, 0.32, 0.19, 0.0) else 0,
-                           format_func=lambda x: {0.12: "12% (skala)", 0.32: "32% (skala)", 0.19: "19% (liniowy)", 0.0: "brak ulgi"}[x])
+                           format_func=lambda x: {0.12: "12% (skala)", 0.32: "32% (skala)", 0.19: "19% (liniowy)", 0.0: "brak ulgi"}[x],
+                           help="Przy umowie o pracę i dochodzie netto "
+                                f"{fmt_money(s.profile.monthly_net_income)}/mies. szacowany próg to "
+                                f"{fmt_pct(estimate_pit_marginal_rate(s.profile.monthly_net_income), 0)}. "
+                                "Drugi próg (32%) zaczyna się powyżej 120 000 zł dochodu rocznie.")
         c1, c2, c3 = st.columns(3)
         refund = c1.toggle("Reinwestuj zwrot podatku za IKZE", value=tx.reinvest_ikze_refund)
         early_ike = c2.toggle("Dopuszczaj wcześniejszy zwrot z IKE (z Belką)", value=tx.allow_early_ike,
@@ -211,9 +216,13 @@ with st.form("household_form"):
         ikze_age = c2.number_input("Wiek dostępu IKZE", 40, 80, tx.ikze_access_age, 1)
         ppk_age = c3.number_input("Wiek wypłaty PPK", 40, 80, tx.ppk_access_age, 1)
         ppe_age = c4.number_input("Wiek wypłaty PPE", 40, 80, tx.ppe_access_age, 1)
-        c1, c2 = st.columns(2)
-        oki_rate = c1.number_input("OKI: podatek od wartości (%)", 0.0, 5.0, tx.oki_value_tax * 100, 0.05, format="%.2f")
+        c1, c2, c3 = st.columns(3)
+        oki_rate = c1.number_input("OKI: podatek od wartości w 2027 r. (%)", 0.0, 5.0, tx.oki_value_tax * 100, 0.05, format="%.2f")
         oki_thr = c2.number_input("OKI: kwota wolna (PLN)", 0.0, 1e7, tx.oki_exempt_threshold, 5_000.0, format="%.0f")
+        oki_nbp = c3.toggle("OKI od 2028: 19% stopy NBP", value=tx.oki_rate_from_nbp,
+                            help=f"Zgodnie z ustawą od 2028 r. stawka to 19% stopy referencyjnej NBP (min. 0,1%). Przyjmujemy "
+                                 f"długoterminową stopę NBP z zakładki obligacji ({fmt_pct(hh.bonds.nbp_rate, 2)}). Wyłączone = "
+                                 "stawka z 2027 r. przez cały horyzont.")
 
     submitted = st.form_submit_button("Zapisz majątek i konta", type="primary", icon=ICONS["save"])
 
@@ -257,7 +266,7 @@ if submitted:
                       "reinvest_ikze_refund": refund, "allow_early_ike": early_ike, "oki_qualifying_share": oki_q,
                       "ike_limit": ike_lim, "ikze_limit": ikze_lim, "ikze_limit_self_employed": ikze_lim_se,
                       "ppk_state_annual": ppk_state, "ike_access_age": int(ike_age), "ikze_access_age": int(ikze_age),
-                      "ppk_access_age": int(ppk_age), "ppe_access_age": int(ppe_age), "oki_value_tax": oki_rate / 100,
+                      "ppk_access_age": int(ppk_age), "ppe_access_age": int(ppe_age), "oki_value_tax": oki_rate / 100, "oki_rate_from_nbp": oki_nbp,
                       "oki_exempt_threshold": oki_thr},
         })
         new = s.model_copy(deep=True)
@@ -355,7 +364,7 @@ for k in range(ap.n):
                                            "ike": "0% (wcześniej Belka od zysku)" if np.isfinite(ap.early_gains_tax[k]) else "0%",
                                            "ikze": fmt_pct(ap.flat_tax[k], 0) + " od kwoty",
                                            "ppk": "0% (25% + 120 rat)", "ppe": "0%",
-                                           "oki": f"{fmt_pct(tx.oki_value_tax, 2)} rocznie od wartości",
+                                           "oki": f"{fmt_pct(tx.oki_value_tax, 2)} (2027), potem {fmt_pct(max(0.19 * hh.bonds.nbp_rate, 0.001) if tx.oki_rate_from_nbp else tx.oki_value_tax, 2)} rocznie od wartości",
                                            "metals": f"0%, spread {fmt_pct(ap.sale_cost[k], 0)}",
                                            "bonds": f"Belka od odsetek, wykup {fmt_pct(ap.sale_cost[k], 1)}",
                                            "bonds_ike": f"0% (wcześniej Belka), wykup {fmt_pct(ap.sale_cost[k], 1)}"}[ap.kinds[k]],

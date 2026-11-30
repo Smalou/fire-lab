@@ -325,7 +325,8 @@ class TaxRules(_Base):
     ppk_access_age: int = Field(60, ge=40, le=80)
     ppe_access_age: int = Field(60, ge=40, le=80)
     ppk_state_annual: float = Field(240.0, ge=0)
-    oki_value_tax: float = Field(0.0085, ge=0.0, le=0.05)
+    oki_value_tax: float = Field(0.0085, ge=0.0, le=0.05, description="OKI asset-value tax rate in 2027")
+    oki_rate_from_nbp: bool = Field(True, description="From 2028 the OKI rate = 19% × NBP reference rate (min. 0.1%)")
     oki_exempt_threshold: float = Field(100_000.0, ge=0)
     oki_qualifying_share: float = Field(0.0, ge=0.0, le=1.0, description="Share of OKI assets eligible for the exemption")
     allow_early_ike: bool = True
