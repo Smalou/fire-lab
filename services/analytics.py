@@ -170,7 +170,7 @@ def portfolio_stats(ctx: Context) -> dict[str, float]:
     exp = pf.portfolio_return(w, mom.mu)
     vol = pf.portfolio_volatility(w, mom.cov)
     geo = pf.portfolio_geometric_return(w, mom.mu, mom.cov)
-    real = float(nominal_to_real(geo, s.profile.inflation))
+    real = float(nominal_to_real(geo, s.return_deflator))
     real_net = (1 + real) * (1 - s.portfolio.management_fee) - 1
     y = ctx.md.income_yield(ctx.assets, ctx.est_returns.index[0], ctx.est_returns.index[-1])
     income = float(np.dot(w, y.reindex(ctx.assets).fillna(0).to_numpy())) if y is not None else None
@@ -202,7 +202,7 @@ def deterministic(ctx: Context):
 
 def gold_real_annual(ctx: Context) -> float | None:
     g = ctx.stats.get("gold_geometric_nominal")
-    return float(nominal_to_real(g, ctx.scenario.profile.inflation)) if g is not None else None
+    return float(nominal_to_real(g, ctx.scenario.return_deflator)) if g is not None else None
 
 
 def simulate_paths(ctx: Context, spec: ReturnModelSpec, cb=None) -> tuple[np.ndarray, np.ndarray | None]:
@@ -223,7 +223,7 @@ def simulate_paths(ctx: Context, spec: ReturnModelSpec, cb=None) -> tuple[np.nda
     mu_m = np.log1p(m.manual_real_return) / 12.0
     sd_m = m.manual_volatility / np.sqrt(12.0)
     real_gold = np.expm1(rng.normal(mu_m, sd_m, size=nominal.shape))  # median real growth = manual_real_return
-    infl_m = (1 + s.profile.inflation) ** (1 / 12) - 1
+    infl_m = (1 + s.return_deflator) ** (1 / 12) - 1
     return nominal, (1 + real_gold) * (1 + infl_m) - 1
 
 
@@ -289,8 +289,8 @@ def run_monte_carlo(ctx: Context, progress: Callable[[float, str], None] | None 
     nominal, gold_nom = simulate_paths(ctx, spec, cb)
     if progress:
         progress(0.88, "Symulacja przepływów: akumulacja i dekumulacja")
-    real = deflate_returns(nominal, s.profile.inflation)
-    gold = deflate_returns(gold_nom, s.profile.inflation) if gold_nom is not None else None
+    real = deflate_returns(nominal, s.return_deflator)
+    gold = deflate_returns(gold_nom, s.return_deflator) if gold_nom is not None else None
     ws = s.withdrawal
     income = income_yield_or_none(ctx)
     note = None
@@ -350,8 +350,8 @@ def run_decumulation_lab(ctx: Context, start_capital: float, progress: Callable[
     spec = return_spec(s, n_months)
     cb = (lambda f: progress(0.7 * f, f"Generowanie ścieżek: {int(f * spec.n_paths)} / {spec.n_paths}")) if progress else None
     nominal, gold_nom = simulate_paths(ctx, spec, cb)
-    real = deflate_returns(nominal, s.profile.inflation)
-    gold = deflate_returns(gold_nom, s.profile.inflation) if gold_nom is not None else None
+    real = deflate_returns(nominal, s.return_deflator)
+    gold = deflate_returns(gold_nom, s.return_deflator) if gold_nom is not None else None
     income = income_yield_or_none(ctx)
     variants = strategy_variants(s.withdrawal, income is not None)
     out = {}
@@ -376,3 +376,34 @@ def run_decumulation_lab(ctx: Context, start_capital: float, progress: Callable[
 
 def label_strategy(code: str) -> str:
     return STRATEGY_LABELS.get(code, code)
+
+
+# ------------------------------------------------------------------ assumption checks
+
+OPTIMISTIC_REAL_RETURN = 0.06  # long-run real geometric return of global equities is usually put at ~4–6%
+LONG_DECUMULATION_YEARS = 35  # the 4% rule (Bengen, Trinity study) was derived for ~30 years of withdrawals
+LONG_HORIZON_SWR = 0.035
+
+
+def assumption_warnings(ctx: Context) -> list[str]:
+    """Plain-language warnings about assumptions that make the plan look better than it probably is."""
+    s = ctx.scenario
+    out: list[str] = []
+    real_net = ctx.stats.get("geometric_real_net") if ctx.stats else None
+    if real_net is not None and np.isfinite(real_net) and real_net > OPTIMISTIC_REAL_RETURN:
+        out.append(
+            f"Oczekiwany realny zwrot portfela po kosztach to {real_net * 100:.1f}% rocznie, liczony ze średniej z ostatnich "
+            f"{s.market.estimation_years} lat. To dużo powyżej długoterminowych założeń dla akcji (ok. 4–6% realnie). "
+            "Rozważ „Korektę oczekiwanej stopy” w Laboratorium ryzyka albo dłuższy okres estymacji."
+            .replace(".", ",", 1))
+    if s.market.history_inflation is None and s.market.data_source != "demo":
+        out.append(
+            "Historyczne zwroty są zamieniane na realne inflacją scenariusza "
+            f"({s.profile.inflation * 100:.1f}%), a nie inflacją z okresu danych. Jeśli w latach estymacji inflacja była "
+            "wyższa, realny zwrot jest zawyżony. Podaj średnią inflację okresu w ustawieniach danych.".replace(".", ",", 1))
+    years = s.profile.life_horizon_age - s.profile.fire_age
+    if years > LONG_DECUMULATION_YEARS and s.fire.swr > LONG_HORIZON_SWR:
+        out.append(
+            f"Wypłaty mają trwać {years} lat, a stopa wypłat (SWR) to {s.fire.swr * 100:.2f}%. Reguła 4% powstała dla ok. 30 lat "
+            "wypłat; przy dłuższym horyzoncie ostrożniej przyjąć ok. 3,25–3,5%.".replace(".", ",", 1))
+    return out

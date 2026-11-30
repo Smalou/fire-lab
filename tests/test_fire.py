@@ -145,3 +145,19 @@ def test_barista_capital_lasts_after_part_time_work_ends():
 def test_barista_working_to_horizon_needs_no_bridge():
     t = required_capital(scen(mode=FireMode.BARISTA, barista_monthly_income=2_000, barista_end_age=95), 0.03)
     assert t.capital == pytest.approx(4_000 * 12 / 0.04)
+
+
+def test_history_inflation_deflates_market_returns_not_future_flows():
+    """Historical nominal returns are deflated with the inflation of their own period."""
+    from core.models import MarketSettings
+
+    base = scen()
+    assert base.return_deflator == pytest.approx(0.03)
+    hist = base.model_copy(update={"market": MarketSettings(history_inflation=0.05)})
+    assert hist.return_deflator == pytest.approx(0.05)
+    a = deterministic_projection(base, 0.08)
+    b = deterministic_projection(hist, 0.08)
+    assert a.real_return == pytest.approx(1.08 / 1.03 - 1)
+    assert b.real_return == pytest.approx(1.08 / 1.05 - 1)
+    # the cash rate is a future nominal rate and keeps using the scenario inflation
+    assert build_plan(hist, 0.0).cash_real_monthly == pytest.approx(build_plan(base, 0.0).cash_real_monthly)

@@ -542,7 +542,7 @@ def quick_projection(d: WizardDraft, base: Scenario, nominal_geometric: float | 
     """
     s = build_scenario(d, base)
     if nominal_geometric is None:
-        nominal_geometric = (1 + preview_return(d)) * (1 + d.inflation) - 1
+        nominal_geometric = (1 + preview_return(d)) * (1 + s.return_deflator) - 1
     return deterministic_projection(s, nominal_geometric)
 
 

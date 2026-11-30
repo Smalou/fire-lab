@@ -85,6 +85,8 @@ if res is None:
             "wartości szacunkowych bez symulacji.", icon=":material/info:")
     st.stop()
 stale_notice(at, fresh)
+for msg in analytics.assumption_warnings(ctx):
+    st.warning(msg, icon=":material/warning:")
 if res.get("note"):
     st.info(res["note"])
 summ = res["summary"]
@@ -302,9 +304,9 @@ def stress_section() -> None:
         if ws.strategy == WithdrawalStrategy.INCOME_ONLY and inc is None:
             ws = ws.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL})
         gn = res.get("gold_nominal_subset")
-        gold = deflate_returns(gn[:, : plan.n_months], s.profile.inflation) if gn is not None else None
-        before = summarize(run_lifecycle(deflate_returns(base_n[:, : plan.n_months], s.profile.inflation), plan, ws, inc, gold))
-        after = summarize(run_lifecycle(deflate_returns(stressed[:, : plan.n_months], s.profile.inflation), plan, ws, inc, gold))
+        gold = deflate_returns(gn[:, : plan.n_months], s.return_deflator) if gn is not None else None
+        before = summarize(run_lifecycle(deflate_returns(base_n[:, : plan.n_months], s.return_deflator), plan, ws, inc, gold))
+        after = summarize(run_lifecycle(deflate_returns(stressed[:, : plan.n_months], s.return_deflator), plan, ws, inc, gold))
         rows = [("P(utrzymania kapitału)", before["p_not_depleted"], after["p_not_depleted"]),
                 ("P(pokrycia wydatków)", before["p_spending_covered"], after["p_spending_covered"]),
                 ("P(sukcesu planu)", before["p_success"], after["p_success"])]

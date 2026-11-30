@@ -168,6 +168,10 @@ class MarketSettings(_Base):
     risk_free_rate: float = Field(0.04, ge=-0.05, le=0.30)
     covariance_method: Literal["sample", "ledoit_wolf"] = "sample"
     benchmark: str | None = None
+    history_inflation: float | None = Field(
+        None, ge=-0.05, le=0.30,
+        description="Average annual inflation (base currency) in the estimation window, used to turn historical nominal "
+                    "returns into real ones; None = the scenario inflation")
 
     @model_validator(mode="after")
     def _check_dates(self) -> "MarketSettings":
@@ -381,6 +385,15 @@ class Scenario(_Base):
         payload = {s: getattr(self, s).model_dump(mode="json") for s in sorted(sections)}
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def return_deflator(self) -> float:
+        """Inflation used to deflate *historical / simulated market* returns (see MarketSettings.history_inflation).
+
+        Future nominal contracts (treasury bonds, the cash rate) keep using the scenario inflation.
+        """
+        h = self.market.history_inflation
+        return self.profile.inflation if h is None else h
 
     def touch(self) -> "Scenario":
         self.updated_at = datetime.now().replace(microsecond=0)

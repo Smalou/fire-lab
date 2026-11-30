@@ -53,7 +53,10 @@ with st.form("withdrawal_form"):
                              value=nearest([round(x / 20, 2) for x in range(10, 21)], ws.spending_floor_share), format_func=lambda x: fmt_pct(x, 0),
                       help="Wydatki pokryte = konsumpcja ≥ próg × wymagane wydatki w każdym miesiącu po FIRE.")
     tax = c2.number_input("Efektywny podatek od wypłat (%)", 0.0, 60.0, ws.withdrawal_tax_rate * 100, 1.0,
-                          help="Uproszczenie: wypłata brutto = netto / (1 − t). Nie jest to model polskiego systemu podatkowego.")
+                          disabled=s.household.enabled,
+                          help="Uproszczenie: wypłata brutto = netto / (1 − t). Nie jest to model polskiego systemu podatkowego. "
+                               "Przy włączonym majątku i kontach podatki (Belka, 10% z IKZE) liczone są przy każdej sprzedaży, "
+                               "więc to pole jest pomijane.")
     cap_opts = ["target", "custom"] + (["mc"] if mc is not None and mc_fresh else [])
     cap_mode = c3.radio("Kapitał na start FIRE", cap_opts, key="ui_cap_mode",
                         format_func={"target": "Wymagany kapitał FIRE", "custom": "Własna kwota",
@@ -217,7 +220,7 @@ def sequence_experiment() -> None:
         hist = pd.Series(ctx.stats["hist_monthly"], index=ctx.est_returns.index)
         annual = (1 + hist).groupby(hist.index.year).prod() - 1
         annual = annual[hist.groupby(hist.index.year).size() == 12]
-        real = (1 + annual) / (1 + s.profile.inflation) - 1
+        real = (1 + annual) / (1 + s.return_deflator) - 1
         if len(real) < 5:
             st.warning("Za mało pełnych lat w oknie estymacji (min. 5).")
             return

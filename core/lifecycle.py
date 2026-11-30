@@ -116,7 +116,9 @@ def run_lifecycle(
         raise ValueError("Strategia „tylko dochód” wymaga danych o dywidendach / kuponach (stopa dochodu portfela).")
 
     n_years = plan.n_years
-    tax_gross = 1.0 / (1.0 - ws.withdrawal_tax_rate)
+    # The simplified flat withdrawal tax is only for the single-portfolio mode; with household accounts the
+    # engine already charges Belka / the IKZE flat tax on each sale, so applying both would tax twice.
+    tax_gross = 1.0 if ap is not None else 1.0 / (1.0 - ws.withdrawal_tax_rate)
     floor = ws.spending_floor_share * plan.spending
     consumption_targeting = ws.strategy in (WithdrawalStrategy.CONSTANT_REAL, WithdrawalStrategy.GUARDRAILS)
 

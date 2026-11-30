@@ -203,7 +203,7 @@ def deterministic_projection(
     gold_nominal_geometric: float | None = None,
 ) -> DeterministicProjection:
     """Single path with constant (geometric, i.e. median) return; fees applied by the engine."""
-    real = float(nominal_to_real(expected_nominal_geometric, s.profile.inflation))
+    real = float(nominal_to_real(expected_nominal_geometric, s.return_deflator))
     fee = s.portfolio.management_fee
     real_net = (1 + real) * (1 - fee) - 1
     plan = build_plan(s, real_net)
@@ -211,7 +211,7 @@ def deterministic_projection(
     rets = np.full((1, plan.n_months), r_m)
     gold = None
     if gold_nominal_geometric is not None:
-        gold = np.full((1, plan.n_months), float(annual_to_monthly(nominal_to_real(gold_nominal_geometric, s.profile.inflation))))
+        gold = np.full((1, plan.n_months), float(annual_to_monthly(nominal_to_real(gold_nominal_geometric, s.return_deflator))))
     elif plan.accounts is not None and plan.accounts.uses_gold.any():
         gold = np.full((1, plan.n_months), float(annual_to_monthly(s.household.metals.manual_real_return)))
     ws = ws or s.withdrawal

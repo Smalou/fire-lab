@@ -217,3 +217,23 @@ def test_outflow_event_is_a_taxed_sale_and_reduces_basis():
     sold = 500_000 / (1 - 0.19 * 0.5)
     assert c["v"][0] == pytest.approx(1_000_000 - sold, rel=1e-9)
     assert c["basis_v"][0] == pytest.approx(500_000 * (1 - sold / 1_000_000), rel=1e-9)
+
+
+def test_flat_withdrawal_tax_is_ignored_with_household_accounts():
+    """Regression: the simplified withdrawal tax used to stack on top of Belka in household mode."""
+    import numpy as np
+
+    from core.fire import build_plan
+    from core.lifecycle import run_lifecycle
+    from core.models import HouseholdSettings, InvestorProfile, Scenario, WithdrawalSettings
+
+    prof = InvestorProfile(current_age=50, fire_age=51, life_horizon_age=70, initial_capital=1_000_000, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, retirement_monthly_expenses=3_000, inflation=0.0)
+    out = []
+    for tax in (0.0, 0.19):
+        s = Scenario(profile=prof, household=HouseholdSettings(enabled=True, main_account_basis_share=1.0),
+                     withdrawal=WithdrawalSettings(constant_basis="spending", withdrawal_tax_rate=tax))
+        s.fire.incomes = []
+        plan = build_plan(s, 0.0)
+        out.append(run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal).terminal_wealth[0])
+    assert out[0] == pytest.approx(out[1])

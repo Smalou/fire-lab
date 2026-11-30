@@ -196,6 +196,9 @@ if proj.capped_contributions:
     st.warning("Planowana wpłata przekracza w niektórych latach nadwyżkę dochodu nad wydatkami – silnik ograniczył ją do tej nadwyżki.",
                icon=ICONS["warning"])
 
+for msg in analytics.assumption_warnings(ctx):
+    st.warning(msg, icon=ICONS["warning"])
+
 with st.container(border=True):
     head, toggle_col = st.columns([3, 1], vertical_alignment="center")
     head.markdown("**Ścieżka akumulacji i dekumulacji kapitału** (stała stopa geometryczna, bez losowości)")
@@ -205,7 +208,7 @@ with st.container(border=True):
                     key="planner_path", config={"displaylogo": False})
     st.caption(
         f"Założenia: nominalna oczekiwana stopa geometryczna portfela {fmt_pct(ctx.stats['geometric_nominal'], 2)}, "
-        f"inflacja {fmt_pct(s.profile.inflation, 1)}, koszty {fmt_pct(s.portfolio.management_fee, 2)} rocznie, "
+        f"inflacja {fmt_pct(s.profile.inflation, 1)} (zwroty z rynku deflowane: {fmt_pct(s.return_deflator, 1)}), koszty {fmt_pct(s.portfolio.management_fee, 2)} rocznie, "
         f"strategia wypłat zgodna z ustawieniami strony „Życie po FIRE”."
     )
 
