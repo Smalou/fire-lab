@@ -3,7 +3,8 @@
 Sources
 -------
 * ``demo``     – clearly labelled synthetic data shipped with the app (offline).
-* ``yfinance`` – live download from Yahoo Finance (adjusted prices + dividends + FX).
+* ``yfinance`` – Yahoo Finance (adjusted prices + dividends + FX), stored in SQLite by
+  ``services.price_store`` and refreshed incrementally; works offline on stored data.
 * ``snapshot`` – real Yahoo Finance data saved earlier by ``scripts/fetch_snapshot.py`` (offline).
 * ``csv``      – user-imported prices.
 
@@ -213,20 +214,42 @@ def prepare_monthly(
     return monthly, income, warnings
 
 
-def load_yfinance(assets: list[str], base: str, start=None, end=None) -> MarketData:
+def load_yfinance(assets: list[str], base: str, start=None, end=None, *, store=None, downloader=None,
+                  force: bool = False) -> MarketData:
+    """Yahoo Finance data served from the local SQLite store, refreshed incrementally.
+
+    New tickers are downloaded in full, known ones only from their last stored day. If Yahoo
+    cannot be reached the stored data is used and a warning says how old it is.
+    """
+    from services.price_store import PriceStore  # local import: price_store must not depend on this module
+
     currencies = catalog.currencies_for(assets, base)
     fx_needed = sorted({catalog.fx_ticker(c, base) for c in currencies.values() if c != base})
-    raw = download_yfinance(assets + fx_needed, str(start) if start else None, str(end) if end else None)
+    tickers = assets + fx_needed
+    store = store or PriceStore()
+    report = store.sync(tickers, downloader or download_yfinance, force=force)
+    info = store.info(tickers)
+    missing = [t for t in tickers if t not in info or not info[t].n_rows]
+    if missing:
+        why = next((report.failed[t] for t in missing if t in report.failed), "")
+        raise DataUnavailableError(
+            "Brak zapisanych danych Yahoo Finance dla: " + ", ".join(missing) + ". "
+            + (f"Pobranie nie powiodło się ({why}). " if why else "")
+            + "Połącz się z Internetem i odśwież dane albo uruchom: python scripts/sync_market_db.py"
+        )
+    raw = store.read(tickers)
     adj = raw["Adj Close"][assets]
-    if adj.dropna(how="all").empty:
-        raise DataUnavailableError("Brak notowań dla wybranych instrumentów.")
     fx = raw["Close"][fx_needed] if fx_needed else pd.DataFrame(index=adj.index)
-    empty = [a for a in assets if adj[a].dropna().empty]
     prices, income, warns = prepare_monthly(adj, raw["Close"][assets], raw["Dividends"][assets], fx, currencies, base)
-    if empty:
-        warns.insert(0, "Brak danych dla: " + ", ".join(empty))
-    return MarketData(prices, income, "yfinance", "Yahoo Finance (yfinance) – ceny skorygowane o dywidendy i splity",
-                      False, datetime.now().replace(microsecond=0), base, warns)
+    stamps = [i.fetched_at for i in info.values() if i.fetched_at is not None]
+    retrieved = min(stamps) if stamps else datetime.now().replace(microsecond=0)
+    if report.failed:
+        last = max(info[t].last_day for t in report.failed if t in info)
+        warns.insert(0, "Nie udało się odświeżyć danych z Yahoo Finance – używam danych zapisanych w bazie "
+                        f"(ostatnie notowanie: {last:%d.%m.%Y}).")
+    return MarketData(prices, income, "yfinance",
+                      "Yahoo Finance (yfinance) – ceny skorygowane o dywidendy i splity, zapisane w lokalnej bazie",
+                      False, retrieved, base, warns)
 
 
 def snapshot_available() -> bool:
