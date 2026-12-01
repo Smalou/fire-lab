@@ -8,11 +8,25 @@ from services.scenarios import ImportErrorPL, clone, default_scenarios, from_jso
 
 def test_defaults_are_valid_and_distinct():
     sc = default_scenarios()
-    assert [s.name for s in sc] == ["Zrównoważony", "Agresywny", "Konserwatywny", "Rodzina z kontami"]
+    assert [s.name for s in sc] == ["Przykład · Ostrożny", "Przykład · Zrównoważony", "Przykład · Wzrostowy",
+                                    "Przykład · Dynamiczny", "Przykład · Rodzina z kontami"]
     for s in sc:
         assert abs(sum(s.portfolio.weights) - 1) < 1e-9
-    assert len({s.id for s in sc}) == 4
-    assert sc[3].household.enabled and not sc[0].household.enabled
+    assert len({s.id for s in sc}) == 5
+    assert sc[4].household.enabled and not sc[0].household.enabled
+
+
+def test_example_portfolios_are_the_wizard_presets():
+    """Examples use exactly the wizard's ready-made portfolios, and differ only in the portfolio."""
+    from services.wizard import preset_portfolio
+
+    sc = default_scenarios()
+    for s, key in zip(sc, ("ostrozny", "zrownowazony", "wzrostowy", "dynamiczny")):
+        assert s.portfolio.preset == key
+        assert dict(zip(s.portfolio.assets, s.portfolio.weights)) == pytest.approx(preset_portfolio(key, "demo"))
+    base = sc[0].model_dump(exclude={"id", "name", "description", "portfolio", "created_at", "updated_at"})
+    for s in sc[1:4]:
+        assert s.model_dump(exclude={"id", "name", "description", "portfolio", "created_at", "updated_at"}) == base
 
 
 def test_json_roundtrip_preserves_everything():

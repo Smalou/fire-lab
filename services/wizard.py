@@ -320,6 +320,72 @@ def preset_portfolio(profile: str, source: str) -> dict[str, float]:
     return {a: w / total for a, w in weights.items()}
 
 
+def profile_reasons(d: WizardDraft) -> list[str]:
+    """Plain-language reasons behind the suggested profile (quotes the person's own answers)."""
+    out: list[str] = []
+    years = d.fire_age - d.age
+    if years < 10:
+        out.append(f"{years_word(years)} do FIRE – krótki horyzont, mniej czasu na odrobienie spadków")
+    elif years >= 20:
+        out.append(f"{years_word(years)} do FIRE – długi horyzont, czas na odrobienie spadków")
+    else:
+        out.append(f"{years_word(years)} do FIRE – średni horyzont")
+    for q, label, answers in RISK_QUESTIONS:
+        a = d.risk_answers.get(q)
+        if a is not None:
+            out.append(f"{RISK_SHORT[q]}: „{answers[a]}”")
+    if d.risk_answers.get("drop") == 0:
+        out.append("przy chęci sprzedaży wszystkiego w kryzysie nie proponujemy nic odważniejszego niż portfel zrównoważony")
+    return out
+
+
+RISK_SHORT = {"drop": "spadek o 20%", "priority": "priorytet", "experience": "doświadczenie", "cushion": "poduszka finansowa"}
+
+
+def years_word(n: int) -> str:
+    if n == 1:
+        return "1 rok"
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return f"{n} lata"
+    return f"{n} lat"
+
+
+def preset_reason(d: WizardDraft) -> str:
+    """One-paragraph explanation stored with the scenario (shown later in the portfolio builder)."""
+    suggested = suggested_profile(d)
+    if suggested is None:
+        return ""
+    text = "; ".join(profile_reasons(d))
+    chosen = chosen_profile(d)
+    if chosen in RISK_PROFILES and chosen != suggested:
+        text += f". Propozycja kreatora: {RISK_PROFILES[suggested].label.lower()}, wybrano jednak {RISK_PROFILES[chosen].label.lower()}"
+    return text[:1].upper() + text[1:] + "."
+
+
+def keep_weights(old_assets: list[str], old_weights: list[float], new_assets: list[str]) -> tuple[list[float], bool]:
+    """Weights after changing the composition: kept instruments keep their weight, added ones get 1/N each,
+    then everything is rescaled to 100%. Returns (weights, whether any old weight was kept)."""
+    old = dict(zip(old_assets, old_weights))
+    n = len(new_assets)
+    raw = [max(old[a], 0.0) if a in old else 1.0 / n for a in new_assets]
+    kept = any(a in old and old[a] > 0 for a in new_assets)
+    total = sum(raw)
+    if not kept or total <= 0:
+        return [1.0 / n] * n, False
+    return [x / total for x in raw], True
+
+
+def apply_preset(s: Scenario, profile: str) -> Scenario:
+    """Return a copy of ``s`` whose portfolio is the ready-made composition of ``profile``."""
+    w = preset_portfolio(profile, s.market.data_source)
+    new = s.model_copy(deep=True)
+    new.portfolio = PortfolioConfig.model_validate({
+        **s.portfolio.model_dump(), "assets": list(w), "weights": list(w.values()), "method": OptimizationMethod.MANUAL,
+        "preset": profile})
+    new.market.benchmark = new.portfolio.assets[0]
+    return new
+
+
 # --------------------------------------------------------------------------- life events
 
 EVENT_TEMPLATES: dict[str, dict] = {
@@ -486,10 +552,13 @@ def build_scenario(d: WizardDraft, base: Scenario) -> Scenario:
     profile_key = chosen_profile(d)
     if profile_key and profile_key != "keep" and source != "csv":
         w = preset_portfolio(profile_key, source)
-        portfolio = s.portfolio.model_copy(update={"assets": list(w), "weights": list(w.values()), "method": OptimizationMethod.MANUAL})
+        portfolio = s.portfolio.model_copy(update={"assets": list(w), "weights": list(w.values()), "method": OptimizationMethod.MANUAL,
+                                                   "preset": profile_key})
         s.market.benchmark = portfolio.assets[0]
     else:
         portfolio = s.portfolio
+    if suggested_profile(d):  # remember what the wizard proposed and why (the portfolio builder shows it)
+        portfolio = portfolio.model_copy(update={"suggested_preset": suggested_profile(d), "preset_reason": preset_reason(d)})
 
     hh = s.household.model_dump()
     accounts = [WrapperAccount(kind=a.kind, owner=a.owner, balance=a.balance, monthly_own=a.monthly_own,

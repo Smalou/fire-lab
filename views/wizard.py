@@ -8,6 +8,7 @@ import streamlit as st
 from pydantic import ValidationError
 
 from components import illustrations as il
+from components import preset_ui
 from components import wizard_ui as ui
 from components.charts import accumulation_chart
 from components.formatting import fmt_age, fmt_money, fmt_pct, nearest, years_pl
@@ -381,22 +382,10 @@ def step_risk() -> None:
         st.button("Wróć do propozycji", icon=":material/undo:", type="tertiary", key="ui_wz_risk_reset",
                   on_click=lambda: setattr(d, "risk_choice", None))
     if choice in wz.RISK_PROFILES:
-        p = wz.RISK_PROFILES[choice]
-        with st.container(border=True):
-            c1, c2 = st.columns([3, 2], vertical_alignment="center")
-            with c1:
-                st.markdown(f"#### {p.icon} {p.label}")
-                st.markdown(p.blurb)
-                stocks = sum(v for k, v in p.classes.items() if k.endswith("equity"))
-                st.markdown(f"- Akcje: **{fmt_pct(stocks, 0)}**, reszta to bezpieczniejsze aktywa\n"
-                            f"- W bardzo złym roku portfel może stracić ok. **{fmt_pct(-p.worst_year, 0)}** "
-                            f"(przy {fmt_money(100_000)} to {fmt_money(-p.worst_year * 100_000)})")
-                if BASE.market.data_source == "csv":
-                    st.caption("Masz wczytany własny plik CSV – skład portfela zostanie bez zmian.")
-            with c2:
-                labels_cls = catalog.asset_class_labels()
-                for cls_key, wgt in sorted(p.classes.items(), key=lambda kv: -kv[1]):
-                    st.progress(wgt, text=f"{labels_cls.get(cls_key, cls_key)} · **{fmt_pct(wgt, 0)}**")
+        reasons = wz.profile_reasons(d) if choice == suggested else None
+        preset_ui.profile_card(choice, BASE.market.data_source, reasons,
+                               title=f"Twój portfel startowy: {wz.RISK_PROFILES[choice].label.lower()}")
+        st.caption("To gotowy, prosty punkt wyjścia. Po zapisaniu planu możesz go dopracować w Konstruktorze portfela.")
     elif choice == "keep":
         st.caption("Zostawiamy skład portfela z obecnego scenariusza – zmienisz go w Konstruktorze portfela.")
 
@@ -580,8 +569,10 @@ def result_view() -> None:
             with st.container(horizontal=True, gap="small"):
                 st.button("Zmień cel", icon=":material/flag:", on_click=ui.go, args=("cel",), key="ui_wz_fix_goal")
                 st.button("Zmień budżet", icon=":material/payments:", on_click=ui.go, args=("budzet",), key="ui_wz_fix_budget")
+    portfolio_next_step(s)
     st.markdown("**Co dalej?**")
     with st.container(horizontal=True, gap="small"):
+        st.page_link("views/portfolio_builder.py", label="Konstruktor portfela", icon=ICONS["portfolio"])
         st.page_link("views/command_center.py", label="Zobacz podsumowanie", icon=ICONS["home"])
         st.page_link("views/risk_lab.py", label="Szanse i ryzyko", icon=ICONS["risk"])
         st.page_link("views/post_fire.py", label="Życie po FIRE", icon=ICONS["post_fire"])
@@ -589,6 +580,26 @@ def result_view() -> None:
     if st.button("Zacznij nowy plan", icon=":material/restart_alt:", key="ui_wz_restart"):
         del st.session_state[ui.WIZARD]
         ui.welcome_dialog()
+
+
+def portfolio_next_step(s: Scenario) -> None:
+    """Bridge to the portfolio builder: what was chosen, why, and one clear next step."""
+    pf = s.portfolio
+    st.markdown("**Twój portfel startowy**")
+    if pf.preset in wz.RISK_PROFILES:
+        reasons = wz.profile_reasons(d) if pf.preset == pf.suggested_preset else None
+        preset_ui.profile_card(pf.preset, s.market.data_source, reasons,
+                               title=f"Portfel {wz.RISK_PROFILES[pf.preset].label.lower()}")
+        text = ("Obliczenia powyżej zakładają właśnie ten portfel. W Konstruktorze zobaczysz jego ryzyko, porównasz go "
+                "z pozostałymi gotowymi portfelami albo zoptymalizujesz wagi.")
+    else:
+        st.caption("Zostawiliśmy skład portfela z poprzedniego scenariusza.")
+        text = "W Konstruktorze sprawdzisz jego ryzyko albo zamienisz go na gotowy portfel dobrany do Twoich odpowiedzi."
+    with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+        st.markdown(text, width="stretch")
+        if st.button("Dopracuj portfel", type="primary", icon=":material/arrow_forward:", icon_position="right",
+                     key="ui_wz_to_portfolio", width="content"):
+            st.switch_page("views/portfolio_builder.py")
 
 
 # =========================================================================== live preview

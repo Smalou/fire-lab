@@ -16,7 +16,10 @@ from components.validation import polish_errors
 from components.theme import ASSET_CLASS_COLORS, GREY, NAVY, ORANGE, RED, TEAL, hex_to_rgba, style
 from core import portfolio as pf
 from core.models import OptimizationMethod
+from components import preset_ui
+from components.theme import ICONS
 from services import analytics, catalog, state
+from services import wizard as wz
 
 state.init()
 s = state.active()
@@ -49,6 +52,55 @@ else:
     options = [i.id for i in catalog.instruments(source)]
     option_class = {i.id: i.asset_class for i in catalog.instruments(source)}
 
+# ------------------------------------------------------------------ 0. ready-made starting portfolios
+PRESETS = list(wz.RISK_PROFILES)
+
+
+def _apply_preset(key: str) -> None:
+    state.save(wz.apply_preset(s, key), f"Zastosowano gotowy portfel: {wz.RISK_PROFILES[key].label.lower()}.")
+
+
+if source != "csv":
+    pf_cfg = s.portfolio
+    suggested = pf_cfg.suggested_preset if pf_cfg.suggested_preset in wz.RISK_PROFILES else None
+    with st.container(border=True):
+        if suggested:
+            st.markdown(f"**:material/auto_awesome: Portfel z kreatora: {wz.RISK_PROFILES[suggested].label.lower()}**")
+            if pf_cfg.preset_reason:
+                st.caption(f"Dlaczego: {pf_cfg.preset_reason}")
+        else:
+            st.markdown("**:material/auto_awesome: Gotowe portfele startowe**")
+            st.caption("Cztery proste portfele – od ostrożnego do dynamicznego. Nie wiesz, który wybrać? Kreator dobierze go "
+                       "na podstawie czterech pytań o Twoje podejście do ryzyka.")
+        if pf_cfg.preset in wz.RISK_PROFILES:
+            status = (f"Obecnie używasz portfela **{wz.RISK_PROFILES[pf_cfg.preset].label.lower()}**"
+                      + (" – tego, który zaproponował kreator." if pf_cfg.preset == suggested else "."))
+        else:
+            status = (f"Obecny skład ustawiono ręcznie lub metodą „{METHOD_LABELS[pf_cfg.method]}” – "
+                      "możesz wrócić do gotowego portfela jednym kliknięciem.")
+        st.markdown(status)
+        current = pf_cfg.preset if pf_cfg.preset in wz.RISK_PROFILES else (suggested or "zrownowazony")
+        view = st.segmented_control(
+            "Gotowe portfele", PRESETS, default=current, required=True, key=f"ui_pf_preset_{s.id}",
+            format_func=lambda k: wz.RISK_PROFILES[k].label + (" ★" if k == suggested else ""),
+            label_visibility="collapsed")
+        if suggested:
+            st.caption("★ – portfel dobrany w kreatorze do Twoich odpowiedzi.")
+        preset_ui.profile_card(view, source)
+        with st.container(horizontal=True, gap="small", vertical_alignment="center"):
+            if view == pf_cfg.preset:
+                st.button("Ten portfel jest zastosowany", icon=":material/check:", disabled=True, key="ui_pf_preset_on")
+            else:
+                st.button(f"Zastosuj portfel {wz.RISK_PROFILES[view].label.lower()}", type="primary", icon=":material/done_all:",
+                          on_click=_apply_preset, args=(view,), key="ui_pf_preset_apply")
+            if suggested and pf_cfg.preset != suggested and view != suggested:
+                st.button("Wróć do propozycji z kreatora", icon=":material/undo:", type="tertiary",
+                          on_click=_apply_preset, args=(suggested,), key="ui_pf_preset_back")
+            if not suggested:
+                st.page_link("views/wizard.py", label="Dobierz portfel w kreatorze", icon=ICONS["wizard"])
+        st.caption("Chcesz pójść dalej niż gotowy portfel? Poniżej zmienisz instrumenty i wyznaczysz wagi metodami "
+                   "Markowitza, Risk Parity lub ręcznie.")
+
 # ------------------------------------------------------------------ 1. composition
 with st.container(border=True):
     head, cat_col = st.columns([4, 1], vertical_alignment="center")
@@ -70,15 +122,20 @@ with st.container(border=True):
             if len(sel) < 2:
                 st.error("Wybierz co najmniej dwa instrumenty.")
             else:
-                w = np.full(len(sel), 1 / len(sel))
-                new = s.model_copy(deep=True)
-                new.portfolio = new.portfolio.model_copy(update={"assets": sel, "weights": list(w),
-                                                                 "method": OptimizationMethod.MANUAL})
-                if new.market.benchmark not in sel:
-                    eq = [a for a in sel if option_class.get(a, "").endswith("equity")]
-                    new.market.benchmark = eq[0] if eq else sel[0]
-                state.save(new, "Zapisano skład portfela – ustawiono wagi równe; wybierz metodę alokacji poniżej.")
-                st.rerun()
+                if sel == list(s.portfolio.assets):
+                    st.info("Skład się nie zmienił – wagi zostają bez zmian.", icon=":material/info:")
+                else:
+                    w, kept = wz.keep_weights(s.portfolio.assets, s.portfolio.weights, sel)
+                    new = s.model_copy(deep=True)
+                    new.portfolio = new.portfolio.model_copy(update={"assets": sel, "weights": w,
+                                                                     "method": OptimizationMethod.MANUAL, "preset": None})
+                    if new.market.benchmark not in sel:
+                        eq = [a for a in sel if option_class.get(a, "").endswith("equity")]
+                        new.market.benchmark = eq[0] if eq else sel[0]
+                    state.save(new, "Zapisano skład portfela – dotychczasowe wagi zachowano, nowe instrumenty dostały równy "
+                                    "udział, a całość przeskalowano do 100%." if kept else
+                               "Zapisano skład portfela – ustawiono wagi równe; wybierz metodę alokacji poniżej.")
+                    st.rerun()
 
 ctx = analytics.get_context(s)
 data_badge(ctx)
@@ -141,6 +198,8 @@ with st.container(border=True):
                 new = s.model_copy(deep=True)
                 new.portfolio = new.portfolio.model_validate({
                     **new.portfolio.model_dump(), "weights": [float(x) for x in res.weights], "method": method,
+                    "preset": p.preset if (method == OptimizationMethod.MANUAL
+                                           and np.allclose(res.weights, p.weights, atol=5e-4)) else None,
                     "allow_short": allow_short, "min_weight": min_w / 100, "max_weight": max_w / 100,
                     "target_return": target / 100 if method == OptimizationMethod.TARGET_RETURN else p.target_return})
                 state.save(new, f"Zastosowano portfel: {METHOD_LABELS[method]} (iteracje: {res.iterations}).")

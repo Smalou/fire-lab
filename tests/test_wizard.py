@@ -85,7 +85,7 @@ def test_validation_blocks_impossible_ages():
 
 
 def test_round_trip_from_existing_scenario():
-    family = default_scenarios()[3]
+    family = default_scenarios()[4]
     d = wz.draft_from_scenario(family)
     assert d.mode == "full" and d.with_partner and {"ike", "ikze", "ppk", "metals", "rental"} <= set(d.owned)
     s = wz.build_scenario(d, family)
@@ -166,3 +166,52 @@ def test_round_trip_keeps_income_streams_by_name():
 def test_pit_bracket_estimated_from_income(base):
     assert wz.build_scenario(wz.WizardDraft(income=6_000), base).household.taxes.pit_marginal_rate == 0.12
     assert wz.build_scenario(wz.WizardDraft(income=14_000), base).household.taxes.pit_marginal_rate == 0.32
+
+
+def test_wizard_remembers_the_suggested_portfolio_and_why(base):
+    d = wz.WizardDraft(age=30, fire_age=55, risk_answers={"drop": 2, "priority": 2, "experience": 1, "cushion": 2})
+    assert wz.suggested_profile(d) == "wzrostowy"
+    s = wz.build_scenario(d, base)
+    pf = s.portfolio
+    assert pf.preset == pf.suggested_preset == "wzrostowy"
+    assert "25 lat do FIRE" in pf.preset_reason and "„Nic nie robię, czekam”" in pf.preset_reason
+    d.risk_choice = "ostrozny"  # person overrides the suggestion
+    pf = wz.build_scenario(d, base).portfolio
+    assert pf.preset == "ostrozny" and pf.suggested_preset == "wzrostowy"
+    assert "wybrano jednak ostrożny" in pf.preset_reason
+
+
+def test_apply_preset_and_keep_weights(base):
+    s = wz.apply_preset(base, "dynamiczny")
+    assert s.portfolio.preset == "dynamiczny"
+    assert dict(zip(s.portfolio.assets, s.portfolio.weights)) == pytest.approx(wz.preset_portfolio("dynamiczny", "demo"))
+    w, kept = wz.keep_weights(["A", "B"], [0.75, 0.25], ["A", "C"])
+    assert kept and w == pytest.approx([0.75 / 1.25, 0.5 / 1.25])
+    w, kept = wz.keep_weights(["A"], [1.0], ["B", "C"])
+    assert not kept and w == pytest.approx([0.5, 0.5])
+
+
+def test_result_leads_to_portfolio_builder_with_the_wizard_portfolio():
+    at = AppTest.from_file(APP, default_timeout=300)
+    at.session_state["wizard_seen"] = True
+    at.run()
+    at.switch_page("views/wizard.py").run()
+    draft = wz.WizardDraft(name="Plan z portfelem startowym", risk_answers={"drop": 2, "priority": 2, "experience": 1, "cushion": 2})
+    at.session_state["wizard"] = {"draft": draft, "step": "podsumowanie", "visited": {s.key for s in wz.STEPS}, "result": None}
+    at.run()
+    at.toggle(key="ui_wz_mc").set_value(False)
+    _click(at, "Zapisz mój plan")
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("Twój portfel startowy" in m.value for m in at.markdown)
+    assert any("Dlaczego ten portfel?" in m.value for m in at.markdown)
+    assert any(b.label == "Dopracuj portfel" for b in at.button)
+    at.switch_page("views/portfolio_builder.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("Portfel z kreatora: wzrostowy" in m.value for m in at.markdown)
+    assert any("tego, który zaproponował kreator" in m.value for m in at.markdown)
+    at.segmented_control(key=f"ui_pf_preset_{at.session_state['active_scenario_id']}").set_value("ostrozny").run()
+    _click(at, "Zastosuj portfel ostrożny")
+    assert not at.exception, [e.message for e in at.exception]
+    s = at.session_state["scenarios"][at.session_state["active_scenario_id"]]
+    assert s.portfolio.preset == "ostrozny" and s.portfolio.suggested_preset == "wzrostowy"
+    assert any(b.label == "Wróć do propozycji z kreatora" for b in at.button)
