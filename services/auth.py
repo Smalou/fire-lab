@@ -12,13 +12,14 @@ Modes
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
 import streamlit as st
 
-from services.db import Database, slugify
+from services import avatar
+from services.db import Database, User, slugify
 
 USER_KEY = "current_user"
 LOCAL_PROFILE_KEY = "local_profile_id"
@@ -33,6 +34,8 @@ class CurrentUser:
     provider: str  # google | local | guest
     email: str | None = None
     picture_url: str | None = None
+    picture_data: bytes | None = field(default=None, repr=False)
+    picture_mime: str | None = None
 
     @property
     def persisted(self) -> bool:
@@ -90,9 +93,11 @@ def current_user() -> CurrentUser:
             return CurrentUser(None, "Gość", "guest", email=email)
         if st.user.get("email_verified") is False:
             return CurrentUser(None, "Gość", "guest", email=email)
-        u = database().upsert_user("google", str(st.user.get("sub")), st.user.get("name") or email or "Użytkownik Google",
-                                   email, st.user.get("picture"))
-        ss[USER_KEY] = CurrentUser(u.id, u.display_name, "google", u.email, u.picture_url)
+        db = database()
+        u = db.upsert_user("google", str(st.user.get("sub")), st.user.get("name") or email or "Użytkownik Google",
+                           email, st.user.get("picture"))
+        u = _refresh_picture(db, u)
+        ss[USER_KEY] = CurrentUser(u.id, u.display_name, "google", u.email, u.picture_url, u.picture_data, u.picture_mime)
         return ss[USER_KEY]
 
     cached = ss.get(USER_KEY)
@@ -105,6 +110,20 @@ def current_user() -> CurrentUser:
     ss[LOCAL_PROFILE_KEY] = user.id
     ss[USER_KEY] = CurrentUser(user.id, user.display_name, "local")
     return ss[USER_KEY]
+
+
+def _refresh_picture(db: Database, u: User) -> User:
+    """Download the Google photo once per session; keep the stored copy when the download fails."""
+    if not u.picture_url:
+        if u.picture_data:  # the account no longer has a photo
+            db.set_user_picture(u.id, None, None)
+            return db.get_user(u.id) or u
+        return u
+    fetched = avatar.fetch_picture(u.picture_url)
+    if fetched is None:
+        return u
+    db.set_user_picture(u.id, *fetched)
+    return db.get_user(u.id) or u
 
 
 def blocked_email() -> str | None:

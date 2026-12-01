@@ -117,3 +117,32 @@ def test_google_allow_list_blocks_other_accounts(fresh_db, monkeypatch):
     assert not at.exception, [e.message for e in at.exception]
     assert any("nie ma dostępu" in w.value for w in at.sidebar.warning)
     assert _database(str(fresh_db)).list_users() == []
+
+
+def test_google_picture_is_downloaded_and_cached(fresh_db, monkeypatch):
+    from services import avatar
+    from services.auth import _database
+
+    calls = []
+    monkeypatch.setattr(avatar, "fetch_picture", lambda url: calls.append(url) or (b"\xff\xd8jpeg", "image/jpeg"))
+    url = "https://lh3.googleusercontent.com/a/ACg8oc=s96-c"
+    at = _google_app(monkeypatch, sub="g-1", email="ala@example.com", name="Ala Nowak", email_verified=True,
+                     picture=url).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls == [url]
+    user = _database(str(fresh_db)).list_users("google")[0]
+    assert (user.picture_url, user.picture_data, user.picture_mime) == (url, b"\xff\xd8jpeg", "image/jpeg")
+    assert any("data:image/jpeg;base64," in m.value for m in at.sidebar.markdown)
+
+    # Google unreachable on the next sign-in: the stored copy stays.
+    monkeypatch.setattr(avatar, "fetch_picture", lambda url: None)
+    at = _google_app(monkeypatch, sub="g-1", email="ala@example.com", name="Ala Nowak", email_verified=True,
+                     picture=url).run()
+    assert not at.exception
+    assert _database(str(fresh_db)).list_users("google")[0].picture_data == b"\xff\xd8jpeg"
+
+
+def test_google_without_picture_shows_initials(fresh_db, monkeypatch):
+    at = _google_app(monkeypatch, sub="g-2", email="jan@example.com", name="Jan Kowal", email_verified=True).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(">JK<" in m.value and "url(" not in m.value for m in at.sidebar.markdown)

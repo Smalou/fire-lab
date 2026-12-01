@@ -7,6 +7,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from components.avatar import render_avatar
 from components.formatting import fmt_datetime
 from components.theme import ICONS
 from services import auth, catalog, state
@@ -188,7 +189,9 @@ def _account() -> None:
     if auth.mode() == "google":
         blocked = auth.blocked_email()
         if u.persisted:
-            st.caption(f":material/account_circle: **{u.display_name}**  \n{u.email or ''}")
+            with st.container(horizontal=True, gap="small", vertical_alignment="center"):
+                render_avatar(u, 36)
+                st.caption(f"**{u.display_name}**  \n{u.email or ''}")
             st.button("Wyloguj", icon=":material/logout:", on_click=st.logout, key="ui_logout")
         elif blocked:
             st.warning(f"Konto {blocked} nie ma dostępu do zapisu danych w tej aplikacji.", icon=":material/block:")

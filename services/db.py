@@ -80,6 +80,11 @@ MIGRATIONS: list[str] = [
         UNIQUE (user_id, sha256)
     );
     """,
+    # 2 – profile picture cached in the database (Google photo URLs expire and block hotlinking)
+    """
+    ALTER TABLE users ADD COLUMN picture_data BLOB;
+    ALTER TABLE users ADD COLUMN picture_mime TEXT;
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -104,6 +109,8 @@ class User:
     picture_url: str | None
     created_at: str
     last_login_at: str
+    picture_data: bytes | None = None
+    picture_mime: str | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +176,12 @@ class Database:
             )
             row = con.execute("SELECT * FROM users WHERE provider = ? AND subject = ?", (provider, subject)).fetchone()
         return User(**dict(row))
+
+    def set_user_picture(self, user_id: int, data: bytes | None, mime: str | None) -> None:
+        """Store (or clear, with ``None``) the cached copy of the user's profile picture."""
+        with self.connect() as con:
+            con.execute("UPDATE users SET picture_data = ?, picture_mime = ? WHERE id = ?",
+                        (data, mime if data else None, user_id))
 
     def get_user(self, user_id: int) -> User | None:
         with self.connect() as con:
@@ -281,7 +294,7 @@ class Database:
         """Everything stored for a user (GDPR-style export); dataset contents are omitted, only metadata."""
         user = self.get_user(user_id)
         return {
-            "user": {k: v for k, v in (user.__dict__ if user else {}).items() if k != "id"},
+            "user": {k: v for k, v in (user.__dict__ if user else {}).items() if k not in ("id", "picture_data")},
             "settings": self.settings(user_id),
             "scenarios": [s.data for s in self.list_scenarios(user_id)],
             "datasets": [{"name": d.name, "kind": d.kind, "meta": d.meta, "created_at": d.created_at,
