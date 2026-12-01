@@ -51,7 +51,7 @@ roczne wydatki *E* z bezpieczną stopą wypłat *SWR (Safe Withdrawal Rate)*.
             "(wydatki × lata − oszczędności) / (cel − oszczędności) zostaje dostępna od ręki; (2) reszta wypełnia limity IKZE, "
             "potem IKE (każdej osoby); (3) nadwyżka i część dostępna trafiają na OKI albo zwykły rachunek – wybór rozstrzyga "
             "projekcja deterministyczna (wcześniejszy wiek FIRE), bo OKI płaci roczny podatek od wartości, a rachunek "
-            "zwykły 19% od zysku przy sprzedaży. Plany z kreatora zawsze uwzględniają podatek Belki na rachunku głównym, "
+            "zwykły 19% od zysku przy sprzedaży. Kwota wolna OKI (100 tys. zł) obejmuje tylko aktywa kwalifikowane – akcje spółek z kapitałem w złotych, obligacje w złotych i fundusze z ≥70% takich aktywów (w katalogu: polskie ETF-y i syntetyczne akcje polskie); udział kwalifikowanych liczony jest ze składu portfela, zagraniczne ETF-y płacą podatek od wartości od pierwszej złotówki. Plany z kreatora zawsze uwzględniają podatek Belki na rachunku głównym, "
             "żeby porównanie wariantów było rzetelne.")
 
 with tabs[1]:

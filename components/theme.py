@@ -17,6 +17,7 @@ ASSET_CLASS_COLORS = {
     "us_equity": "#1D4E89",
     "europe_equity": "#5B8DD6",
     "em_equity": "#7A5EA8",
+    "pl_equity": "#C2504A",
     "bonds": "#6FA37A",
     "gold": "#C9A227",
     "cash": "#9AA5B1",

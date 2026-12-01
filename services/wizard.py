@@ -383,7 +383,8 @@ WRAPPER_KINDS = ("ikze", "ike", "oki")
 WRAPPER_WHY = {
     "ikze": "wpłaty obniżają PIT (zwrot reinwestujemy), przy wypłacie po 65 r.ż. 10% podatku – dostęp od 65 lat",
     "ike": "bez podatku Belki przy wypłacie po 60 r.ż. – dostęp od 60 lat",
-    "oki": "bez Belki, wypłata w każdej chwili; od wartości ponad 100 tys. zł mały podatek roczny ",
+    "oki": "bez Belki, wypłata w każdej chwili; co roku podatek od wartości (0,85% w 2027 r.) – zagraniczne ETF-y "
+           "od pierwszej złotówki, polskie akcje i ETF-y dopiero ponad 100 tys. zł",
     "taxable": "zwykły rachunek maklerski: pełna swoboda, 19% podatku Belki od zysku",
 }
 

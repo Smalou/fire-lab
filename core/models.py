@@ -335,6 +335,8 @@ class TaxRules(_Base):
     oki_rate_from_nbp: bool = Field(True, description="From 2028 the OKI rate = 19% × NBP reference rate (min. 0.1%)")
     oki_exempt_threshold: float = Field(100_000.0, ge=0)
     oki_qualifying_share: float = Field(0.0, ge=0.0, le=1.0, description="Share of OKI assets eligible for the exemption")
+    oki_qualifying_from_portfolio: bool = Field(
+        True, description="Derive the qualifying share from the portfolio (PLN / Polish-market instruments in the catalogue)")
     allow_early_ike: bool = True
 
 

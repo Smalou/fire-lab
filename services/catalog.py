@@ -21,6 +21,7 @@ class Instrument:
     listed_since: str
     substitute: str | None
     source: str
+    oki_qualifying: bool = False  # counts towards the OKI tax-free amount (PLN / Polish-market assets, OKI act 2026)
 
 
 @lru_cache(maxsize=1)
@@ -42,6 +43,19 @@ def instruments(source: str | None = None) -> list[Instrument]:
 
 def get(asset_id: str) -> Instrument | None:
     return next((i for i in instruments() if i.id == asset_id), None)
+
+
+def oki_qualifying_ids() -> set[str]:
+    return {i.id for i in instruments() if i.oki_qualifying}
+
+
+def _register_qualifying() -> None:
+    from core import accounts  # the engine only needs the ids
+
+    accounts.QUALIFYING_ASSETS.update(oki_qualifying_ids())
+
+
+_register_qualifying()
 
 
 def default_portfolio(source: str) -> dict[str, float]:

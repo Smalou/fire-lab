@@ -15,6 +15,7 @@ from components.layout import context_guard, data_badge, page_header
 from components.validation import polish_errors
 from components.theme import ASSET_CLASS_COLORS, GREY, NAVY, ORANGE, RED, TEAL, hex_to_rgba, style
 from core import portfolio as pf
+from core.accounts import oki_qualifying_share
 from core.models import OptimizationMethod
 from components import preset_ui
 from components.theme import ICONS
@@ -104,6 +105,11 @@ if source != "csv":
                 st.caption("Konta z ulgą podatkową to „opakowanie” – w każdym kupujesz ten sam portfel, różni się tylko podatek "
                            "i dostęp do pieniędzy. Wpłaty zmienisz na stronie Majątek i konta.")
                 preset_ui.wrapper_rows(held, s.household.enabled and s.household.joint_planning)
+                if any(k == "oki" for k, _, _ in held):
+                    q = oki_qualifying_share(s)
+                    st.caption(f"Aktywa kwalifikowane do kwoty wolnej OKI (100 tys. zł) w tym portfelu: **{fmt_pct(q, 0)}**. "
+                               "Kwalifikują się polskie akcje i ETF-y (np. WIG20TR, mWIG40TR) oraz obligacje w złotych; "
+                               "od zagranicznych ETF-ów podatek od wartości płaci się od pierwszej złotówki.")
                 st.page_link("views/household.py", label="Majątek i konta", icon=ICONS["household"])
         st.caption("Chcesz pójść dalej niż gotowy portfel? Poniżej zmienisz instrumenty i wyznaczysz wagi metodami "
                    "Markowitza, Risk Parity lub ręcznie.")

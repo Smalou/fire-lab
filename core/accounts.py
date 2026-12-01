@@ -111,6 +111,25 @@ class AccountsPlan:
 PIT_THRESHOLD = 120_000.0  # second tax bracket (skala podatkowa)
 
 
+# Instruments that count towards the OKI tax-free amount (PLN / Polish-market assets); filled by services.catalog.
+QUALIFYING_ASSETS: set[str] = set()
+
+
+def oki_qualifying_share(s: Scenario) -> float:
+    """Share of OKI assets that are 'qualifying' (OKI act 2026): from the portfolio composition, or the manual setting.
+
+    OKI accounts invest in the same portfolio as the main account, so the qualifying share equals the weight of
+    qualifying instruments (e.g. Polish shares and Polish ETFs) in that portfolio. Foreign ETFs are non-qualifying.
+    """
+    tx = s.household.taxes
+    if not tx.oki_qualifying_from_portfolio:
+        return tx.oki_qualifying_share
+    pf = s.portfolio
+    share = sum(max(w, 0.0) for a, w in zip(pf.assets, pf.weights) if a in QUALIFYING_ASSETS)
+    total = sum(max(w, 0.0) for w in pf.weights) or 1.0
+    return min(max(share / total, 0.0), 1.0)
+
+
 def estimate_pit_marginal_rate(monthly_net_income: float) -> float:
     """Marginal PIT rate (12% or 32%) of an employee (umowa o pracę) with the given monthly net pay.
 
@@ -308,7 +327,7 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         fixed_real=np.array(cols["fixed"], dtype=float).reshape(k, n_months),
         oki_value_tax=oki_rate_path(tx, hh.bonds.nbp_rate, n_months, today),
         oki_threshold=tx.oki_exempt_threshold,
-        oki_qualifying=tx.oki_qualifying_share,
+        oki_qualifying=oki_qualifying_share(s),
         main_gains_tax=tx.belka_rate if hh.main_account_taxable else 0.0,
         main_basis=prof.initial_capital * hh.main_account_basis_share,
         main_extra=main_extra,
