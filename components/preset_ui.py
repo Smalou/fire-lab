@@ -46,3 +46,35 @@ def profile_card(profile: str, source: str, reasons: list[str] | None = None, ti
             else:
                 st.caption("Skład portfela startowego")
                 composition(wz.preset_portfolio(profile, source))
+
+
+# --------------------------------------------------------------------------- where the portfolio is held
+
+WRAPPER_LABELS = {"ikze": "IKZE", "ike": "IKE", "oki": "OKI", "taxable": "Zwykły rachunek maklerski"}
+WRAPPER_ICONS = {"ikze": ":material/receipt_long:", "ike": ":material/savings:", "oki": ":material/account_balance_wallet:",
+                 "taxable": ":material/account_balance:"}
+OWNER = {"self": "Ty", "spouse": "partner"}
+
+
+def wrapper_rows(rows: list[tuple[str, str, float]], with_partner: bool, why: bool = True) -> None:
+    """One line per account: icon, name (owner), monthly amount, short reason."""
+    total = sum(m for _, _, m in rows) or 1.0
+    for kind, owner, monthly in rows:
+        who = f" · {OWNER[owner]}" if with_partner else ""
+        line = f"{WRAPPER_ICONS[kind]} **{WRAPPER_LABELS[kind]}{who}** – {fmt_money(monthly)}/mies. ({fmt_pct(monthly / total, 0)})"
+        if why:
+            line += f"  \n:gray[{wz.WRAPPER_WHY[kind]}]"
+        st.markdown(line)
+
+
+def scenario_wrappers(s) -> list[tuple[str, str, float]]:
+    """Monthly flows of the scenario that follow the market portfolio: IKZE/IKE/OKI/regular accounts + main portfolio."""
+    rows: list[tuple[str, str, float]] = []
+    hh = s.household
+    if hh.enabled:
+        for a in hh.accounts:
+            if a.enabled and a.kind in WRAPPER_LABELS and (a.owner == "self" or hh.joint_planning) and a.monthly_own > 0:
+                rows.append((a.kind, a.owner, a.monthly_own))
+    if s.profile.monthly_contribution > 0:
+        rows.append(("taxable", "self", s.profile.monthly_contribution))
+    return rows

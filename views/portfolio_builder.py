@@ -98,6 +98,13 @@ if source != "csv":
                           on_click=_apply_preset, args=(suggested,), key="ui_pf_preset_back")
             if not suggested:
                 st.page_link("views/wizard.py", label="Dobierz portfel w kreatorze", icon=ICONS["wizard"])
+        held = preset_ui.scenario_wrappers(s)
+        if held:
+            with st.expander("Gdzie trzymasz ten portfel (IKZE, IKE, OKI, zwykły rachunek)", icon=":material/account_balance_wallet:"):
+                st.caption("Konta z ulgą podatkową to „opakowanie” – w każdym kupujesz ten sam portfel, różni się tylko podatek "
+                           "i dostęp do pieniędzy. Wpłaty zmienisz na stronie Majątek i konta.")
+                preset_ui.wrapper_rows(held, s.household.enabled and s.household.joint_planning)
+                st.page_link("views/household.py", label="Majątek i konta", icon=ICONS["household"])
         st.caption("Chcesz pójść dalej niż gotowy portfel? Poniżej zmienisz instrumenty i wyznaczysz wagi metodami "
                    "Markowitza, Risk Parity lub ręcznie.")
 

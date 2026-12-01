@@ -28,18 +28,18 @@ def test_quick_mode_skips_detail_steps():
 
 def test_build_scenario_maps_plain_answers(base):
     d = wz.WizardDraft(age=35, fire_age=52, income=12_000, expenses=7_000, invest_total=3_000, savings=80_000,
-                       retire_spending=6_500, pension=2_000, fire_mode=FireMode.LEAN, stop_when_ready=True)
+                       retire_spending=6_500, pension=2_000, fire_mode=FireMode.LEAN, stop_when_ready=True, wrappers=False)
     s = wz.build_scenario(d, base)
     p = s.profile
     assert (p.current_age, p.fire_age, p.initial_capital, p.monthly_contribution) == (35, 52, 80_000, 3_000)
     assert p.retirement_monthly_expenses == 6_500 and s.fire.mode == FireMode.LEAN
     assert s.fire.retirement_rule == RetirementRule.WHEN_TARGET_REACHED
     assert s.fire.incomes[0].monthly_amount == 2_000
-    assert not s.household.enabled, "quick single-person plan needs no household module"
+    assert s.household.enabled and s.household.main_account_taxable, "wizard plans always model Belka on the main account"
 
 
 def test_account_contributions_come_out_of_the_monthly_total(base):
-    d = wz.WizardDraft(mode="full", invest_total=2_000, owned=["ike", "ppk"])
+    d = wz.WizardDraft(mode="full", invest_total=2_000, owned=["ike", "ppk"], wrappers=False)
     wz.sync_accounts(d)
     ike = next(a for a in d.accounts if a.kind == "ike")
     ike.monthly_own = 1_200
@@ -215,3 +215,46 @@ def test_result_leads_to_portfolio_builder_with_the_wizard_portfolio():
     s = at.session_state["scenarios"][at.session_state["active_scenario_id"]]
     assert s.portfolio.preset == "ostrozny" and s.portfolio.suggested_preset == "wzrostowy"
     assert any(b.label == "Wróć do propozycji z kreatora" for b in at.button)
+
+
+def test_wrapper_plan_fills_limits_and_keeps_the_bridge_accessible(base):
+    late = wz.WizardDraft(age=30, fire_age=65, income=20_000, expenses=8_000, invest_total=5_000, savings=0)
+    plan = wz.wrapper_plan(late, base)
+    k = plan.by_kind()
+    assert plan.bridge_years == 0 and plan.accessible_share == 0
+    assert k["ikze"] == pytest.approx(round(11_304 / 12, -1)) and k["ike"] == pytest.approx(round(28_260 / 12, -1))
+    assert k["oki"] == pytest.approx(5_000 - k["ikze"] - k["ike"], abs=20)
+    early = late.model_copy(update={"fire_age": 45})
+    plan = wz.wrapper_plan(early, base)
+    assert plan.bridge_years == 15 and 0 < plan.accessible_share < 1
+    assert plan.by_kind()["oki"] >= 5_000 * plan.accessible_share - 20
+    s = wz.build_scenario(early, base)
+    flows = {a.kind: a.monthly_own for a in s.household.accounts}
+    assert set(flows) == {"ikze", "ike", "oki"} and s.household.enabled
+    assert s.profile.monthly_contribution + sum(flows.values()) == pytest.approx(5_000, abs=20)
+    couple = late.model_copy(update={"with_partner": True, "invest_total": 8_000})
+    owners = {(r.kind, r.owner) for r in wz.wrapper_plan(couple, base).rows}
+    assert {("ikze", "self"), ("ikze", "spouse"), ("ike", "self")} <= owners
+
+
+def test_wrappers_respect_own_accounts_and_can_be_switched_off(base):
+    d = wz.WizardDraft(mode="full", owned=["ike"], accounts=[wz.AccountAnswer(kind="ike", monthly_own=1_000)], invest_total=2_000)
+    assert not wz.wrapper_plan(d, base).applies
+    assert [a.kind for a in wz.build_scenario(d, base).household.accounts] == ["ike"]
+    off = wz.WizardDraft(wrappers=False)
+    s = wz.build_scenario(off, base)
+    assert s.household.accounts == [] and s.household.main_account_taxable
+
+
+def test_tax_wrappers_do_not_delay_fire_against_a_taxed_regular_account(base):
+    nominal = 1.04 * 1.03 - 1
+    for fire_age in (40, 45, 55, 65):
+        d = wz.WizardDraft(age=30, fire_age=fire_age, income=12_000, expenses=7_000, invest_total=3_000)
+        ch = wz.choose_bridge_account(d, base, nominal)
+        assert ch.fire_age[ch.bridge_account] <= ch.fire_age["none"] + 1e-9
+        assert ch.fire_age[ch.bridge_account] == min(ch.fire_age["oki"], ch.fire_age["taxable"])
+    d = wz.WizardDraft(age=30, fire_age=40, income=12_000, expenses=7_000, invest_total=3_000, bridge_account="taxable")
+    rows = wz.wrapper_plan(d, base).rows
+    assert any(r.kind == "taxable" for r in rows)
+    s = wz.build_scenario(d, base)
+    assert "taxable" not in {a.kind for a in s.household.accounts} and s.profile.monthly_contribution > 0

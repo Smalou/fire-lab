@@ -138,7 +138,7 @@ def test_old_documents_without_bonds_still_load():
 
 def test_wizard_bonds_round_trip():
     base = default_scenarios()[0]
-    d = wz.WizardDraft(mode="full", invest_total=2_000, owned=["bonds"])
+    d = wz.WizardDraft(mode="full", invest_total=2_000, owned=["bonds"], wrappers=False)
     wz.sync_accounts(d)
     assert len(d.bonds) == 1 and d.bonds[0].code == "EDO"
     d.bonds[0].value, d.bonds[0].monthly = 40_000, 500
