@@ -64,6 +64,15 @@ def data_settings_dialog() -> None:
         cov = c6.segmented_control("Estymator kowariancji", ["sample", "ledoit_wolf"], default=m.covariance_method,
                                    format_func={"sample": "Próbkowy", "ledoit_wolf": "Ledoit–Wolf"}.get, required=True,
                                    help="Ledoit–Wolf (shrinkage) stabilizuje macierz przy krótkiej historii lub wielu aktywach.")
+        c7, c8 = st.columns(2)
+        same_infl = c7.toggle("Inflacja w okresie danych = inflacja scenariusza", value=m.history_inflation is None,
+                              help="Historyczne stopy zwrotu są nominalne. Aby z nich wyliczyć realny zwrot, trzeba je podzielić "
+                                   "przez inflację z tego samego okresu, a nie przez inflację zakładaną na przyszłość.")
+        hist_infl = c8.number_input("Średnia inflacja w okresie estymacji (rocznie, %)", -5.0, 30.0,
+                                    (m.history_inflation if m.history_inflation is not None else s.profile.inflation) * 100, 0.1,
+                                    disabled=same_infl,
+                                    help="Np. średnia roczna CPI (GUS dla PLN) z lat, z których liczone są parametry. "
+                                         "Wpływa tylko na realny zwrot z rynku; obligacje i gotówka liczą się z inflacją scenariusza.")
         submitted = st.form_submit_button("Zastosuj ustawienia", type="primary", icon=ICONS["save"])
     if submitted:
         new = s.model_copy(deep=True)
@@ -82,6 +91,7 @@ def data_settings_dialog() -> None:
         new.market.end_date = end
         new.market.estimation_years = est
         new.market.covariance_method = cov
+        new.market.history_inflation = None if same_infl else hist_infl / 100
         try:
             state.save(new, "Zapisano ustawienia danych.")
         except Exception as exc:  # noqa: BLE001 - validation message for the user

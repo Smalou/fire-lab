@@ -46,6 +46,7 @@ class LifecyclePlan:
     fee_monthly: float = 0.0
     inflation_annual: float = 0.0
     accounts: AccountsPlan | None = None  # household wrappers / metals / rent (None = single portfolio)
+    taxable_income_yield: float = 0.0  # annual dividend/coupon yield taxed with Belka in taxable accounts (household mode)
 
     @property
     def n_years(self) -> int:
@@ -116,7 +117,9 @@ def run_lifecycle(
         raise ValueError("Strategia „tylko dochód” wymaga danych o dywidendach / kuponach (stopa dochodu portfela).")
 
     n_years = plan.n_years
-    tax_gross = 1.0 / (1.0 - ws.withdrawal_tax_rate)
+    # The simplified flat withdrawal tax is only for the single-portfolio mode; with household accounts the
+    # engine already charges Belka / the IKZE flat tax on each sale, so applying both would tax twice.
+    tax_gross = 1.0 if ap is not None else 1.0 / (1.0 - ws.withdrawal_tax_rate)
     floor = ws.spending_floor_share * plan.spending
     consumption_targeting = ws.strategy in (WithdrawalStrategy.CONSTANT_REAL, WithdrawalStrategy.GUARDRAILS)
 
@@ -148,21 +151,69 @@ def run_lifecycle(
         oki_sum = np.zeros((p, k_acc))
         fixed = ap.is_fixed
     illiquid = np.zeros(p, dtype=bool)
+    div_m = max(float(plan.taxable_income_yield), 0.0) / 12.0
+    taxed_market = [k for k in range(k_acc) if ap.gains_tax[k] > 0 and not ap.is_fixed[k] and not ap.uses_gold[k]] if k_acc else []
     captured = None
     n_b = 2 + k_acc
     buckets = np.empty((p, n_b, n_years + 1)) if record_buckets else None
 
+    month = [0]  # current month (for time-varying sale costs)
+
+    def sale_cost_now(m: int) -> np.ndarray:
+        if ap.sale_cost_path is None:
+            return ap.sale_cost
+        return ap.sale_cost_path[:, min(m, ap.sale_cost_path.shape[1] - 1)]
+
     def net_total() -> np.ndarray:
         tot = v - main_gt * np.maximum(v - basis_v, 0.0) + cash
         if k_acc:
-            tot = tot + net_value(x, bx, ap.gains_tax, ap.flat_tax, ap.sale_cost).sum(axis=1)
+            tot = tot + net_value(x, bx, ap.gains_tax, ap.flat_tax, sale_cost_now(month[0])).sum(axis=1)
         return tot
 
     def snapshot(col: int) -> None:
         buckets[:, 0, col] = v - main_gt * np.maximum(v - basis_v, 0.0)
         buckets[:, 1, col] = cash
         if k_acc:
-            buckets[:, 2:, col] = net_value(x, bx, ap.gains_tax, ap.flat_tax, ap.sale_cost)
+            buckets[:, 2:, col] = net_value(x, bx, ap.gains_tax, ap.flat_tax, sale_cost_now(month[0]))
+
+    def draw(rest: np.ndarray, mask: np.ndarray, m: int) -> np.ndarray:
+        """Raise ``rest`` (net, per path where ``mask``) by selling: main portfolio (Belka on the gain share,
+        cost basis reduced pro rata), then the cash buffer, then household accounts in order of tax
+        efficiency (only once accessible, or early where allowed). Returns the unfunded remainder."""
+        nonlocal v, cash
+        rest = np.where(mask, rest, 0.0)
+        if main_gt > 0:
+            gain_frac = np.where(v > EPS, np.clip(1.0 - basis_v / np.maximum(v, EPS), 0.0, 1.0), 0.0)
+            keep = 1.0 - main_gt * gain_frac
+            sold = np.minimum(rest / np.maximum(keep, EPS), v)
+            basis_v[:] -= basis_v * np.where(v > EPS, sold / np.maximum(v, EPS), 0.0)
+            rest = rest - sold * keep
+        else:
+            sold = np.minimum(rest, v)
+            rest = rest - sold
+        v = v - sold
+        from_cash = np.minimum(rest, cash)
+        cash = cash - from_cash
+        rest = rest - from_cash
+        if k_acc:
+            for k in order:
+                need = mask & (rest > EPS)
+                if not need.any():
+                    break
+                if m >= ap.access_month[k]:
+                    t_g = ap.gains_tax[k]
+                elif np.isfinite(ap.early_gains_tax[k]):
+                    t_g = ap.early_gains_tax[k]
+                else:
+                    continue
+                xk, bk = x[:, k], bx[:, k]
+                gain_frac = np.where(xk > EPS, np.clip(1.0 - bk / np.maximum(xk, EPS), 0.0, 1.0), 0.0)
+                keep = np.maximum(1.0 - ap.flat_tax[k] - sale_cost_now(m)[k] - t_g * gain_frac, EPS)
+                sold_k = np.where(need, np.minimum(rest / keep, xk), 0.0)
+                bx[:, k] -= bk * np.where(xk > EPS, sold_k / np.maximum(xk, EPS), 0.0)
+                x[:, k] -= sold_k
+                rest = rest - sold_k * keep
+        return rest
 
     wealth_sy = np.empty((p, n_years + 1))
     cons_y = np.zeros((p, n_years))
@@ -172,6 +223,7 @@ def run_lifecycle(
 
     for m in range(plan.n_months):
         y = m // 12
+        month[0] = m
         if capture_month is not None and m == capture_month:
             captured = {"v": v.copy(), "basis_v": basis_v.copy(), "cash": cash.copy(),
                         "x": x.copy() if k_acc else None, "bx": bx.copy() if k_acc else None, "net": net_total()}
@@ -225,13 +277,13 @@ def run_lifecycle(
                 x += add
                 bx += add
                 contrib_y[:, y] += add.sum(axis=1)
-        if plan.events[m] != 0.0:
+        if plan.events[m] > 0.0:
             v += plan.events[m]
-            if plan.events[m] > 0:
-                basis_v += plan.events[m]
-            neg = v < 0
-            if neg.any():  # outflow larger than the portfolio: debt is not modelled
-                v[neg] = 0.0
+            basis_v += plan.events[m]
+        elif plan.events[m] < 0.0:
+            # an outflow is a sale like any withdrawal: Belka on the gain share, cost basis reduced,
+            # then the cash buffer and the other accounts; what cannot be funded is dropped (no debt)
+            draw(np.full(p, -plan.events[m]), np.ones(p, dtype=bool), m)
 
         # PPK payout: from the access age, once retired – 25% at once, 75% in 120 instalments (tax-free)
         if k_acc and ap.is_ppk.any():
@@ -285,43 +337,8 @@ def run_lifecycle(
             # Fat FIRE: after a losing year draw from the cash buffer first.
             use_cash_first = (cash > 0) & (trailing.sum(axis=1) < 0)
             from_cash = np.where(use_cash_first, np.minimum(gross, cash), 0.0)
-            rest = gross - from_cash
-            # main portfolio; Belka tax on the gain share of the sale (household mode)
-            if main_gt > 0:
-                gain_frac = np.where(v > EPS, np.clip(1.0 - basis_v / np.maximum(v, EPS), 0.0, 1.0), 0.0)
-                keep = 1.0 - main_gt * gain_frac
-                sold = np.minimum(rest / np.maximum(keep, EPS), v)
-                basis_v -= basis_v * np.where(v > EPS, sold / np.maximum(v, EPS), 0.0)
-                from_port = sold
-                rest -= sold * keep
-            else:
-                from_port = np.minimum(rest, v)
-                rest -= from_port
-            extra_cash = np.minimum(rest, cash - from_cash)
-            from_cash += extra_cash
-            rest -= extra_cash
             cash -= from_cash
-            v -= from_port
-            # household accounts in order of tax efficiency (only once accessible)
-            if k_acc:
-                for k in order:
-                    need = retired & (rest > EPS)
-                    if not need.any():
-                        break
-                    accessible = m >= ap.access_month[k]
-                    if accessible:
-                        t_g = ap.gains_tax[k]
-                    elif np.isfinite(ap.early_gains_tax[k]):
-                        t_g = ap.early_gains_tax[k]
-                    else:
-                        continue
-                    xk, bk = x[:, k], bx[:, k]
-                    gain_frac = np.where(xk > EPS, np.clip(1.0 - bk / np.maximum(xk, EPS), 0.0, 1.0), 0.0)
-                    keep = np.maximum(1.0 - ap.flat_tax[k] - ap.sale_cost[k] - t_g * gain_frac, EPS)
-                    sold = np.where(need, np.minimum(rest / keep, xk), 0.0)
-                    bx[:, k] -= bk * np.where(xk > EPS, sold / np.maximum(xk, EPS), 0.0)
-                    x[:, k] -= sold
-                    rest -= sold * keep
+            rest = draw(gross - from_cash, retired, m)
             paid_net_total = gross - np.maximum(rest, 0.0)  # in "gross of the generic withdrawal tax" units
             paid_net = paid_net_total / tax_gross
             consumption = paid_net + income_now
@@ -349,6 +366,12 @@ def run_lifecycle(
         v *= (1.0 + rm) * (1.0 - plan.fee_monthly)
         np.maximum(v, 0.0, out=v)
         cash *= 1.0 + plan.cash_real_monthly
+        if main_gt > 0 and div_m > 0:
+            # dividends/coupons are already in the total return; Belka is withheld from them every year,
+            # the net amount is reinvested and raises the cost basis
+            div = v * div_m
+            v -= main_gt * div
+            basis_v += (1.0 - main_gt) * div
         if main_gt > 0:
             basis_v /= 1.0 + pi_m  # nominal cost basis loses real value
         if k_acc:
@@ -360,6 +383,11 @@ def run_lifecycle(
                     x[:, k] *= 1.0 + g[:, m]
                 else:
                     x[:, k] *= port_growth if ap.pays_fee[k] else (1.0 + rm)
+            if div_m > 0:
+                for k in taxed_market:
+                    div = x[:, k] * div_m
+                    x[:, k] -= ap.gains_tax[k] * div
+                    bx[:, k] += (1.0 - ap.gains_tax[k]) * div
             np.maximum(x, 0.0, out=x)
             bx /= 1.0 + pi_m
             if ap.is_oki.any():
@@ -368,12 +396,13 @@ def run_lifecycle(
                     avg = oki_sum / 12.0
                     q = ap.oki_qualifying
                     base = np.maximum(q * avg - ap.oki_threshold, 0.0) + (1.0 - q) * avg
-                    tax = np.minimum(ap.oki_value_tax * base, x) * ap.is_oki[None, :]
+                    tax = np.minimum(ap.oki_value_tax[m] * base, x) * ap.is_oki[None, :]
                     x -= tax
                     bx = np.minimum(bx, x)
                     oki_sum[:] = 0.0
         trailing[:, m % 12] = np.log1p(np.maximum(rm, -0.999999))
 
+    month[0] = plan.n_months
     wealth_sy[:, n_years] = net_total()
     if record_buckets:
         snapshot(n_years)

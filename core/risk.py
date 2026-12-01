@@ -114,12 +114,12 @@ def apply_stress(nominal_returns: np.ndarray, stress_path: np.ndarray, start_mon
 
 
 def _p(nominal, s: Scenario, real_net, income_yield, gold_nominal=None):
-    plan = build_plan(s, real_net)
-    real = deflate_returns(nominal[:, : plan.n_months], s.profile.inflation)
+    plan = build_plan(s, real_net, income_yield=income_yield)
+    real = deflate_returns(nominal[:, : plan.n_months], s.return_deflator)
     ws = s.withdrawal
     if ws.strategy == "income_only" and income_yield is None:
         ws = ws.model_copy(update={"strategy": "constant_real"})
-    gold = deflate_returns(gold_nominal[:, : plan.n_months], s.profile.inflation) if gold_nominal is not None else None
+    gold = deflate_returns(gold_nominal[:, : plan.n_months], s.return_deflator) if gold_nominal is not None else None
     return summarize(run_lifecycle(real, plan, ws, income_yield, gold))
 
 

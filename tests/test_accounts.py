@@ -194,3 +194,101 @@ def test_disabled_household_matches_single_portfolio():
     proj_on = deterministic_projection(s, 0.0)
     proj_off = deterministic_projection(s_off, 0.0)
     assert proj_on.table["wealth_real"].iloc[0] > proj_off.table["wealth_real"].iloc[0]
+
+
+def test_outflow_event_is_a_taxed_sale_and_reduces_basis():
+    """Regression: a one-off outflow used to bypass Belka and leave the cost basis untouched."""
+    import numpy as np
+
+    from core.fire import build_plan
+    from core.lifecycle import run_lifecycle
+    from core.models import FinancialEvent, HouseholdSettings, InvestorProfile, Scenario
+
+    prof = InvestorProfile(current_age=40, fire_age=60, life_horizon_age=90, initial_capital=1_000_000, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, inflation=0.0,
+                           events=[FinancialEvent(category="outflow", age=40, amount=500_000)])
+    s = Scenario(profile=prof, household=HouseholdSettings(enabled=True, main_account_basis_share=0.5))
+    s.portfolio.management_fee = 0.0
+    plan = build_plan(s, 0.0)
+    res = run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal, capture_month=1)
+    c = res.captured
+    # before: 1 000 000 gross, 500 000 gain → net 905 000; after paying 500 000 out of it: 405 000
+    assert c["net"][0] == pytest.approx(405_000, rel=1e-9)
+    sold = 500_000 / (1 - 0.19 * 0.5)
+    assert c["v"][0] == pytest.approx(1_000_000 - sold, rel=1e-9)
+    assert c["basis_v"][0] == pytest.approx(500_000 * (1 - sold / 1_000_000), rel=1e-9)
+
+
+def test_flat_withdrawal_tax_is_ignored_with_household_accounts():
+    """Regression: the simplified withdrawal tax used to stack on top of Belka in household mode."""
+    import numpy as np
+
+    from core.fire import build_plan
+    from core.lifecycle import run_lifecycle
+    from core.models import HouseholdSettings, InvestorProfile, Scenario, WithdrawalSettings
+
+    prof = InvestorProfile(current_age=50, fire_age=51, life_horizon_age=70, initial_capital=1_000_000, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, retirement_monthly_expenses=3_000, inflation=0.0)
+    out = []
+    for tax in (0.0, 0.19):
+        s = Scenario(profile=prof, household=HouseholdSettings(enabled=True, main_account_basis_share=1.0),
+                     withdrawal=WithdrawalSettings(constant_basis="spending", withdrawal_tax_rate=tax))
+        s.fire.incomes = []
+        plan = build_plan(s, 0.0)
+        out.append(run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal).terminal_wealth[0])
+    assert out[0] == pytest.approx(out[1])
+
+
+def test_oki_rate_follows_the_act_from_2028():
+    from datetime import date
+
+    from core.accounts import oki_rate_path
+
+    tx = TaxRules()
+    r = oki_rate_path(tx, 0.0375, 30, today=date(2026, 12, 1))
+    assert r[0] == pytest.approx(0.0085) and r[12] == pytest.approx(0.0085)  # Dec 2026 … Dec 2027
+    assert r[13] == pytest.approx(0.19 * 0.0375)  # Jan 2028
+    assert oki_rate_path(tx, 0.0, 30, today=date(2026, 12, 1))[20] == pytest.approx(0.001)  # floor 0.1%
+    flat = oki_rate_path(tx.model_copy(update={"oki_rate_from_nbp": False}), 0.0375, 30, today=date(2026, 12, 1))
+    assert (flat == 0.0085).all()
+
+
+def test_household_contributions_are_limited_by_savings_capacity():
+    """Own payments to IKE/bonds/metals share the same surplus as the main contribution."""
+    from core.fire import build_plan
+    from core.models import BondHolding, HouseholdSettings, InvestorProfile, Scenario, TreasuryBonds
+
+    prof = InvestorProfile(current_age=30, fire_age=50, life_horizon_age=90, monthly_net_income=10_000, monthly_expenses=7_000,
+                           monthly_contribution=2_000, income_growth_real=0.0, contribution_growth_real=0.0)
+    hh = HouseholdSettings(enabled=True, accounts=[WrapperAccount(kind="ike", monthly_own=2_000)],
+                           bonds=TreasuryBonds(holdings=[BondHolding(code="EDO", monthly_purchase=2_000)]))
+    plan = build_plan(Scenario(profile=prof, household=hh), 0.0)
+    own = plan.accounts.own_contributions.sum(axis=0)
+    assert own[0] == pytest.approx(3_000)  # 4 000 planned, surplus is 3 000 → scaled down
+    assert plan.contributions[0] == pytest.approx(0.0)  # nothing left for the main portfolio
+    assert plan.accounts.capped
+
+
+def test_belka_on_dividends_in_taxable_account():
+    """Total-return prices assume gross reinvestment; in a taxable account Belka is withheld from income each year."""
+    import numpy as np
+
+    from core.fire import build_plan
+    from core.lifecycle import run_lifecycle
+    from core.models import HouseholdSettings, InvestorProfile, Scenario
+
+    prof = InvestorProfile(current_age=30, fire_age=60, life_horizon_age=90, initial_capital=100_000, monthly_net_income=0,
+                           monthly_expenses=0, monthly_contribution=0, inflation=0.0)
+    s = Scenario(profile=prof, household=HouseholdSettings(enabled=True, main_account_basis_share=1.0))
+    s.portfolio.management_fee = 0.0
+    caps = {}
+    for y in (None, 0.03):
+        plan = build_plan(s, 0.0, income_yield=y)
+        caps[y] = run_lifecycle(np.zeros((1, plan.n_months)), plan, s.withdrawal, capture_month=12).captured
+    assert caps[None]["v"][0] == pytest.approx(100_000)
+    # 12 months × 0.25% dividend, 19% withheld; net dividends raise the basis
+    assert caps[0.03]["v"][0] == pytest.approx(100_000 * (1 - 0.19 * 0.0025) ** 12)
+    assert caps[0.03]["basis_v"][0] > 100_000
+    # without household accounts (no tax model) the yield changes nothing
+    s0 = Scenario(profile=prof)
+    assert build_plan(s0, 0.0, income_yield=0.03).taxable_income_yield == 0.0

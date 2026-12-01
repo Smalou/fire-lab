@@ -29,7 +29,7 @@ roczne wydatki *E* z bezpieczną stopą wypłat *SWR (Safe Withdrawal Rate)*.
 | **Lean** | s·E / SWR | finansowane wyłącznie wydatki podstawowe (udział *s*) |
 | **Fat** | E(1+m)/SWR + k·E(1+m) | wyższe wydatki i bufor gotówkowy *k* lat; po roku ze stratą wypłaty z bufora |
 | **Coast** | E / SWR oraz C/(1+g)^(T−t) | wpłaty ustają po osiągnięciu kwoty Coast; portfel rośnie sam do wieku FIRE |
-| **Barista** | (E − I_part)/SWR | dochód z pracy w niepełnym wymiarze do wskazanego wieku zmniejsza wypłaty |
+| **Barista** | (E − I_part)/SWR + I_part/SWR · (1+g)^−(T_end−T_FIRE) | praca w niepełnym wymiarze pokrywa część wydatków do wieku T_end; drugi składnik to zdyskontowany kapitał, który po jej zakończeniu zastąpi ten dochód |
 """)
         st.latex(r"C_{Coast}(t) = \frac{C_{FIRE}}{(1+g_{real,netto})^{T-t}}")
     with st.expander("Realne i nominalne wartości"):
@@ -161,9 +161,14 @@ with tabs[7]:
   (zwłaszcza Maximum Sharpe) są na niego wrażliwe.
 - **Stacjonarność** – modele zakładają stałe parametry; nie modelują zmian reżimów, stóp procentowych ani wycen.
 - **Survivorship bias** – katalog obejmuje instrumenty istniejące dziś; fundusze zlikwidowane nie są uwzględnione.
-- **Inflacja i stopa wolna od ryzyka** – stałe parametry, a nie historyczne szeregi.
-- **Podatki** – model podstawowy bez podatków lub z jawnym, uproszczonym efektywnym podatkiem od wypłat; nie jest to model
-  polskiego systemu podatkowego (np. podatku od zysków kapitałowych, IKE/IKZE).
+- **Inflacja i stopa wolna od ryzyka** – stałe parametry, a nie historyczne szeregi. Historyczne zwroty nominalne są zamieniane na
+  realne średnią inflacją okresu danych (ustawienia danych; domyślnie inflacja scenariusza), a przyszłe przepływy (obligacje,
+  gotówka) – inflacją scenariusza. Symulacja nie zawiera losowej inflacji.
+- **Założenia rynkowe** – oczekiwany zwrot to średnia z okresu estymacji; gdy realny zwrot po kosztach przekracza 6% rocznie albo
+  wypłaty mają trwać ponad 35 lat przy SWR powyżej 3,5%, aplikacja pokazuje ostrzeżenie (reguła 4% powstała dla ok. 30 lat).
+- **Podatki** – bez modułu majątku: brak podatków albo jawny, uproszczony efektywny podatek od wypłat. Po włączeniu majątku i kont
+  podatki liczone są przy każdej sprzedaży (Belka, 10% z IKZE, OKI), także przy jednorazowych wydatkach, a Belka od dywidend
+  i kuponów jest pobierana co roku na rachunkach opodatkowanych; uproszczony podatek od wypłat jest wtedy pomijany.
 - **Długowieczność** – horyzont życia jest parametrem deterministycznym.
 - **Dane demonstracyjne** są syntetyczne i służą wyłącznie ilustracji działania metod.
 - **Wyniki historyczne nie są gwarancją przyszłych wyników.**
@@ -212,7 +217,7 @@ Cel FIRE porównywany jest z **majątkiem netto po podatkach należnych przy wyp
 | IKZE | od 65 lat | 10% od kwoty | wpłata obniża PIT; limit 11 304 zł (JDG 16 956 zł) |
 | PPK | od 60 lat | 0% | 25% jednorazowo + 75% w 120 ratach; dopłata roczna 240 zł |
 | PPE | od 60 lat | 0% | składka pracodawcy do 7% wynagrodzenia |
-| OKI | zawsze (od 2027) | brak podatku Belki | podatek od wartości 0,85% (2027) od średniej ponad 100 000 zł |
+| OKI | zawsze (od 2027) | brak podatku Belki | podatek od wartości: 0,85% w 2027 r., od 2028 r. 19% stopy referencyjnej NBP (min. 0,1%), od średniej ponad 100 000 zł |
 | Kruszce | zawsze | 0% po 6 mies. | sprzedaż po cenie skupu (spread) |
 | Obligacje skarbowe | zawsze | 19% od odsetek (pobierane przy kuponie / wykupie) | opłata za wcześniejszy wykup; w IKE-Obligacje jak IKE |
 """)
@@ -243,8 +248,8 @@ kapitalizowanych wartość po podatku w miesiącu *m* okresu to:
 Po wykupie kwota netto jest odnawiana w tej samej serii. Obecne obligacje i każdy zakup traktujemy jak nowy okres od dziś
 (premia za 1. rok starszych obligacji jest pomijana); inflacja i stopa NBP są stałe w czasie, więc realna ścieżka obligacji jest
 taka sama na wszystkich ścieżkach Monte Carlo (obligacje zmniejszają zmienność majątku, ale nie oddają ryzyka zmiany inflacji).
-Opłata za wcześniejszy wykup jest odliczana w pełnej wysokości przy sprzedaży i w wycenie netto (w rzeczywistości nie przekracza
-naliczonych odsetek). Źródło: listy emisyjne MF, obligacjeskarbowe.pl.
+Opłata za wcześniejszy wykup jest odliczana przy sprzedaży i w wycenie netto, ale nie więcej niż naliczone (niewypłacone) odsetki
+i nie w miesiącu wykupu. Źródło: listy emisyjne MF, obligacjeskarbowe.pl.
 
 **Kolejność wypłat:** bufor gotówkowy (po roku ze stratą) → portfel główny → gotówka → rachunki opodatkowane → obligacje skarbowe →
 OKI → kruszce → IKE (w tym IKE-Obligacje) → PPE → IKZE. PPK jest wypłacane automatycznie do portfela głównego od 60. roku życia (o ile nastąpiło już FIRE).

@@ -16,9 +16,11 @@ All amounts are real (today's PLN); tax rules follow the 2026 state of law
   (and only once retired) 25% is paid out at once and 75% in 120 monthly
   instalments – both tax-free – into the main account.
 * **PPE** – employer (+ own) contributions; tax-free withdrawal from 60.
-* **OKI** – (from 1.01.2027) no Belka tax; annual tax of 0.85% on the average
-  value above the 100 000 PLN exemption for qualifying assets; non-qualifying
-  assets are taxed in full; free withdrawals.
+* **OKI** – (ustawa z 3.07.2026, from 1.01.2027) no Belka tax; annual tax on the
+  average value above the 100 000 PLN exemption for qualifying assets (non-qualifying
+  assets are taxed in full); the rate is 0.85% in 2027 and from 2028 19% of the
+  NBP reference rate (min. 0.1%), here the long-run NBP rate assumption; free
+  withdrawals. The 25 000 PLN sub-limit for deposits is not modelled.
 * **Metale** – physical gold valued with the gold price series; no PIT after
   6 months of holding (art. 10 ust. 1 pkt 8 PIT); selling loses the spread.
 * **Obligacje skarbowe** – deterministic after-tax interest path per bond type
@@ -53,6 +55,17 @@ OWNER_LABELS = {"self": "Ja", "spouse": "Małżonek"}
 # Withdrawal priority after the main account and the cash buffer (lower = earlier).
 DRAW_PRIORITY = {"taxable": 0, "bonds": 1, "oki": 2, "metals": 3, "ike": 4, "bonds_ike": 4, "ppe": 5, "ikze": 6, "ppk": 99}
 OKI_START = date(2027, 1, 1)
+OKI_NBP_RATE_START = date(2028, 1, 1)  # ustawa z 3.07.2026 o OKI: 0,85% w 2027 r., później 19% stopy referencyjnej NBP
+OKI_NBP_SHARE = 0.19
+OKI_MIN_RATE = 0.001
+
+
+def oki_rate_path(tx, nbp_rate: float, n_months: int, today: date | None = None) -> np.ndarray:
+    """OKI asset-value tax rate per month: the 2027 rate, then 19% of the (assumed) NBP reference rate, at least 0.1%."""
+    rate = np.full(n_months, float(tx.oki_value_tax))
+    if tx.oki_rate_from_nbp:
+        rate[months_until(OKI_NBP_RATE_START, today):] = max(OKI_NBP_SHARE * nbp_rate, OKI_MIN_RATE)
+    return rate
 
 
 @dataclass
@@ -65,20 +78,23 @@ class AccountsPlan:
     access_month: np.ndarray  # (K,) first month a withdrawal is allowed
     gains_tax: np.ndarray  # (K,) tax rate on gains at withdrawal
     flat_tax: np.ndarray  # (K,) tax rate on the withdrawn amount
-    sale_cost: np.ndarray  # (K,)
+    sale_cost: np.ndarray  # (K,) constant sale cost (metals spread; early-redemption fee cap for bonds)
     uses_gold: np.ndarray  # (K,) bool – valued with the gold series
     pays_fee: np.ndarray  # (K,) bool – portfolio management fee applies
     is_ppk: np.ndarray  # (K,) bool – forced 25% + 120 instalments payout
     early_gains_tax: np.ndarray  # (K,) NaN = no early withdrawal; else tax on gains before access
     is_oki: np.ndarray  # (K,) bool
     fixed_real: np.ndarray  # (K, M) deterministic real monthly growth (treasury bonds); NaN = follows the market
-    oki_value_tax: float
+    oki_value_tax: np.ndarray  # (M,) annual OKI tax rate in force in each month
     oki_threshold: float
     oki_qualifying: float
     main_gains_tax: float  # Belka on the main portfolio
     main_basis: float  # real paid-in part of the main capital
     main_extra: np.ndarray  # (M,) extra main-account inflow while working (IKZE refund, reinvested rent)
     capped: list[str]  # messages about contribution limits
+    sale_cost_path: np.ndarray | None = None  # (K, M) sale cost at the start of each month (bonds: fee ≤ accrued interest)
+    own_contributions: np.ndarray | None = None  # (K, M) part of ``contributions`` paid from the household budget
+    ikze_refund: np.ndarray | None = None  # (M,) IKZE tax refund included in ``main_extra``
 
     @property
     def n(self) -> int:
@@ -90,6 +106,35 @@ class AccountsPlan:
 
     def order(self) -> list[int]:
         return sorted(range(self.n), key=lambda k: (DRAW_PRIORITY[self.kinds[k]], k))
+
+
+PIT_THRESHOLD = 120_000.0  # second tax bracket (skala podatkowa)
+
+
+def estimate_pit_marginal_rate(monthly_net_income: float) -> float:
+    """Marginal PIT rate (12% or 32%) of an employee (umowa o pracę) with the given monthly net pay.
+
+    Inverts a simplified 2026 payroll: employee social contributions 13.71%, health 9% of (gross − social),
+    standard costs 3 000 zł/year, tax-free amount via 3 600 zł reduction. Good enough to pick the bracket for the
+    IKZE deduction; self-employed people choose their rate themselves.
+    """
+    target = 12 * max(monthly_net_income, 0.0)
+
+    def net(gross: float) -> tuple[float, float]:
+        social = 0.1371 * gross
+        health = 0.09 * (gross - social)
+        base = max(gross - social - 3_000.0, 0.0)
+        pit = max(0.12 * min(base, PIT_THRESHOLD) + 0.32 * max(base - PIT_THRESHOLD, 0.0) - 3_600.0, 0.0)
+        return gross - social - health - pit, base
+
+    lo, hi = 0.0, 10 * target + 1.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if net(mid)[0] < target:
+            lo = mid
+        else:
+            hi = mid
+    return 0.32 if net(hi)[1] > PIT_THRESHOLD else 0.12
 
 
 def months_until(d: date, today: date | None = None) -> int:
@@ -114,7 +159,7 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
     prof = s.profile
     labels, kinds = [], []
     cols: dict[str, list] = {k: [] for k in ("initial", "basis", "contrib", "access", "gains", "flat", "sale", "gold", "fee", "ppk",
-                                              "early", "oki", "fixed")}
+                                              "early", "oki", "fixed", "sale_path", "own")}
     ikze_refund = np.zeros(n_months)
     capped: list[str] = []
     oki_start = months_until(OKI_START, today)
@@ -168,6 +213,13 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         cols["gains"].append(tx.belka_rate if a.kind == "taxable" else 0.0)
         cols["flat"].append(tx.ikze_withdrawal_tax if a.kind == "ikze" else 0.0)
         cols["sale"].append(0.0)
+        cols["sale_path"].append(np.zeros(n_months))
+        own_arr = np.full(n_months, own)
+        if a.kind == "oki":
+            own_arr[:oki_start] = 0.0
+        if a.kind in ("ppk", "ppe"):  # payroll deductions: already outside the net income
+            own_arr[:] = 0.0
+        cols["own"].append(own_arr)
         cols["gold"].append(False)
         cols["fee"].append(True)
         cols["ppk"].append(a.kind == "ppk")
@@ -186,6 +238,8 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         cols["gains"].append(0.0)
         cols["flat"].append(0.0)
         cols["sale"].append(m.sale_cost)
+        cols["sale_path"].append(np.full(n_months, m.sale_cost))
+        cols["own"].append(np.full(n_months, m.monthly_purchase))
         cols["gold"].append(True)
         cols["fee"].append(False)
         cols["ppk"].append(False)
@@ -221,6 +275,10 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         cols["gains"].append(0.0)  # Belka already withheld in the interest path (or none in IKE)
         cols["flat"].append(0.0)
         cols["sale"].append(rate.early_fee / 100.0)
+        cols["sale_path"].append(bond_model.early_fee_path(b.code, n_months, rate.early_fee, first_rate=rate.first_rate,
+                                                           margin=rate.margin, nbp_rate=bs.nbp_rate, cpi=cpi,
+                                                           tax=0.0 if in_ike else tx.belka_rate, rollover=bs.rollover))
+        cols["own"].append(np.full(n_months, buy))
         cols["gold"].append(False)
         cols["fee"].append(False)
         cols["ppk"].append(False)
@@ -248,13 +306,16 @@ def build_accounts(s: Scenario, n_months: int, today: date | None = None) -> Acc
         early_gains_tax=np.array(cols["early"], dtype=float),
         is_oki=np.array(cols["oki"], dtype=bool),
         fixed_real=np.array(cols["fixed"], dtype=float).reshape(k, n_months),
-        oki_value_tax=tx.oki_value_tax,
+        oki_value_tax=oki_rate_path(tx, hh.bonds.nbp_rate, n_months, today),
         oki_threshold=tx.oki_exempt_threshold,
         oki_qualifying=tx.oki_qualifying_share,
         main_gains_tax=tx.belka_rate if hh.main_account_taxable else 0.0,
         main_basis=prof.initial_capital * hh.main_account_basis_share,
         main_extra=main_extra,
         capped=capped,
+        sale_cost_path=np.array(cols["sale_path"], dtype=float).reshape(k, n_months),
+        own_contributions=np.array(cols["own"], dtype=float).reshape(k, n_months),
+        ikze_refund=ikze_refund,
     )
 
 

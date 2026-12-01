@@ -13,6 +13,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
 
+from core.accounts import estimate_pit_marginal_rate
 from core.bonds import BOND_CODES, BOND_TYPES
 from core.fire import DeterministicProjection, deterministic_projection
 from core.models import (
@@ -35,6 +36,8 @@ from core.models import (
 from services import catalog
 
 ACCOUNT_KINDS = ("ike", "ikze", "ppk", "ppe", "oki")
+PENSION_NAME = "Emerytura publiczna"
+PARTNER_PENSION_NAMES = ("Emerytura partnera", "Emerytura małżonka")
 OWNED_OPTIONS = (*ACCOUNT_KINDS, "bonds", "metals", "rental")
 WITH_EMPLOYER = ("ppk", "ppe")
 BOND_LABELS = {c: BOND_TYPES[c]["label"] for c in BOND_CODES}
@@ -412,8 +415,9 @@ def draft_from_scenario(s: Scenario, **overrides) -> WizardDraft:
     """Pre-fill the wizard from an existing scenario (editing the active plan)."""
     p, f, hh = s.profile, s.fire, s.household
     incomes = [i for i in f.incomes if i.enabled]
-    pension = incomes[0] if incomes else None
-    partner = incomes[1] if len(incomes) > 1 else None
+    # match by name: other streams (part-time work, annuities…) are kept as they are by build_scenario
+    pension = next((i for i in incomes if i.name == PENSION_NAME), None)
+    partner = next((i for i in incomes if i.name in PARTNER_PENSION_NAMES), None)
     owned = sorted({a.kind for a in hh.accounts if a.enabled and a.kind in ACCOUNT_KINDS}) if hh.enabled else []
     bond_answers = [BondAnswer(code=b.code, owner=b.owner, value=b.value, monthly=b.monthly_purchase)
                     for b in hh.bonds.active(hh.joint_planning) if b.wrapper == "none"] if hh.enabled else []
@@ -465,11 +469,11 @@ def build_scenario(d: WizardDraft, base: Scenario) -> Scenario:
                                end_age=e.end_age if e.recurring else None) for e in d.events if d.mode == "full"],
     )
 
-    incomes = [IncomeSource(name="Emerytura publiczna", monthly_amount=d.pension, start_age=d.pension_age)] if d.pension > 0 else []
+    incomes = [IncomeSource(name=PENSION_NAME, monthly_amount=d.pension, start_age=d.pension_age)] if d.pension > 0 else []
     if d.with_partner and d.partner_pension > 0:
-        incomes.append(IncomeSource(name="Emerytura partnera", monthly_amount=d.partner_pension, start_age=d.partner_pension_age))
-    if d.start_from == "active":  # keep extra income streams the wizard does not ask about
-        incomes += [i for i in s.fire.incomes if i.name not in ("Emerytura publiczna", "Emerytura partnera", "Emerytura małżonka")]
+        incomes.append(IncomeSource(name=PARTNER_PENSION_NAMES[0], monthly_amount=d.partner_pension, start_age=d.partner_pension_age))
+    if d.start_from == "active":  # keep extra income streams the wizard does not ask about (and disabled ones)
+        incomes += [i for i in s.fire.incomes if (i.name != PENSION_NAME and i.name not in PARTNER_PENSION_NAMES) or not i.enabled]
     max_work = max(s.fire.max_work_age, d.fire_age)
     max_work = min(max_work, d.life_horizon - 1)
     fire = s.fire.model_dump()
@@ -497,7 +501,11 @@ def build_scenario(d: WizardDraft, base: Scenario) -> Scenario:
                           for b in d.active_bonds()]
     has_metals = d.mode == "full" and "metals" in d.owned
     has_rent = d.mode == "full" and "rental" in d.owned
+    taxes = dict(hh["taxes"])
+    if not d.self_employed and taxes["pit_marginal_rate"] in (0.12, 0.32):  # employee on the tax scale: bracket from income
+        taxes["pit_marginal_rate"] = estimate_pit_marginal_rate(d.income)
     hh.update(
+        taxes=taxes,
         enabled=bool(d.with_partner or accounts or bonds or has_metals or has_rent),
         joint_planning=d.with_partner, spouse_age=d.partner_age, self_employed=d.self_employed,
         accounts=accounts,
@@ -542,7 +550,7 @@ def quick_projection(d: WizardDraft, base: Scenario, nominal_geometric: float | 
     """
     s = build_scenario(d, base)
     if nominal_geometric is None:
-        nominal_geometric = (1 + preview_return(d)) * (1 + d.inflation) - 1
+        nominal_geometric = (1 + preview_return(d)) * (1 + s.return_deflator) - 1
     return deterministic_projection(s, nominal_geometric)
 
 

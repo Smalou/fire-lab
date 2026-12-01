@@ -21,8 +21,8 @@ scenario inflation. Conventions (documented on the methodology page):
 * Every existing holding and every monthly purchase is treated as if it started
   a new term today (one cohort) – the first-year bonus of older bonds is ignored.
 * Early-redemption fee (zł per 100 zł bond) is charged when bonds are sold to
-  fund spending; for simplicity it is charged in full (in reality it cannot
-  exceed accrued interest and is not charged at maturity).
+  fund spending and in the after-tax valuation; it is capped by the interest
+  accrued since the last payment and is zero at maturity (``early_fee_path``).
 """
 
 from __future__ import annotations
@@ -121,6 +121,36 @@ def nominal_value_path(code: str, n_months: int, *, first_rate: float, margin: f
             principal, gross = out[m], 1.0
             if k == term - 1 and not rollover:
                 matured = True
+    return out
+
+
+def early_fee_path(code: str, n_months: int, fee_per_100: float, *, first_rate: float, margin: float, nbp_rate: float,
+                   cpi: float, tax: float, rollover: bool = True) -> np.ndarray:
+    """Early-redemption cost as a share of the current value at the *start* of months 0..n-1 (shape (n,)).
+
+    The fee is ``fee_per_100`` zł per 100 zł of the amount invested in the current term, but it never exceeds
+    the interest accrued (and not yet paid out) at that moment, and nothing is charged at maturity – so it is
+    zero right after a purchase, a coupon payment or a rollover.
+    """
+    t = BOND_TYPES[code]
+    term = t["term"]
+    period = coupon_months(code)
+    v = nominal_value_path(code, n_months, first_rate=first_rate, margin=margin, nbp_rate=nbp_rate, cpi=cpi, tax=tax,
+                           rollover=rollover)
+    out = np.zeros(n_months)
+    face = 1.0  # amount invested at the start of the current term (after-tax value then)
+    since_payment = 1.0  # value right after the last interest payment
+    for m in range(n_months):
+        prev = 1.0 if m == 0 else v[m - 1]
+        k_prev = (m - 1) % term if m > 0 else None
+        if m > 0 and (k_prev + 1) % period == 0:  # interest was paid at the end of month m-1
+            since_payment = prev
+        if m > 0 and k_prev == term - 1:  # term ended (redeemed / rolled over)
+            face = prev
+            if not rollover:
+                break
+        accrued = max(prev - since_payment, 0.0)
+        out[m] = min(fee_per_100 / 100.0 * face, accrued) / prev if prev > 0 else 0.0
     return out
 
 
