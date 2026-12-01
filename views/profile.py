@@ -7,6 +7,7 @@ import json
 import pandas as pd
 import streamlit as st
 
+from components.avatar import render_avatar
 from components.formatting import fmt_datetime
 from components.layout import page_header
 from services import auth, state
@@ -30,11 +31,8 @@ record = db.get_user(u.id)
 PROVIDERS = {"google": "Konto Google", "local": "Profil lokalny (bez hasła)"}
 
 with st.container(border=True):
-    c1, c2 = st.columns([1, 12], vertical_alignment="center")
-    if u.picture_url:
-        c1.image(u.picture_url, width=72)
-    else:
-        c1.markdown("## :material/account_circle:")
+    c1, c2 = st.columns([1, 9], vertical_alignment="center")
+    render_avatar(u, 72, c1)
     c2.markdown(f"**{u.display_name}**" + (f"  \n{u.email}" if u.email else ""))
     c2.caption(f"{PROVIDERS[u.provider]} · utworzony {fmt_datetime(pd.Timestamp(record.created_at))} · "
                f"ostatnie logowanie {fmt_datetime(pd.Timestamp(record.last_login_at))}")
