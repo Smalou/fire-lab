@@ -117,6 +117,8 @@ class WizardDraft(BaseModel):
     # risk
     risk_answers: dict[str, int] = Field(default_factory=dict)
     risk_choice: str | None = None  # None = use the questionnaire result; "keep" = keep the current portfolio
+    wrappers: bool = True  # hold the starting portfolio in IKZE / IKE / OKI (when no own accounts were entered)
+    bridge_account: Literal["oki", "taxable"] = "oki"  # where money needed before 60 (and above the limits) goes
     # life events
     events: list[EventAnswer] = Field(default_factory=list)
     # advanced (hidden behind an expander)
@@ -320,6 +322,178 @@ def preset_portfolio(profile: str, source: str) -> dict[str, float]:
     return {a: w / total for a, w in weights.items()}
 
 
+def profile_reasons(d: WizardDraft) -> list[str]:
+    """Plain-language reasons behind the suggested profile (quotes the person's own answers)."""
+    out: list[str] = []
+    years = d.fire_age - d.age
+    if years < 10:
+        out.append(f"{years_word(years)} do FIRE – krótki horyzont, mniej czasu na odrobienie spadków")
+    elif years >= 20:
+        out.append(f"{years_word(years)} do FIRE – długi horyzont, czas na odrobienie spadków")
+    else:
+        out.append(f"{years_word(years)} do FIRE – średni horyzont")
+    for q, label, answers in RISK_QUESTIONS:
+        a = d.risk_answers.get(q)
+        if a is not None:
+            out.append(f"{RISK_SHORT[q]}: „{answers[a]}”")
+    if d.risk_answers.get("drop") == 0:
+        out.append("przy chęci sprzedaży wszystkiego w kryzysie nie proponujemy nic odważniejszego niż portfel zrównoważony")
+    return out
+
+
+RISK_SHORT = {"drop": "spadek o 20%", "priority": "priorytet", "experience": "doświadczenie", "cushion": "poduszka finansowa"}
+
+
+def years_word(n: int) -> str:
+    if n == 1:
+        return "1 rok"
+    if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
+        return f"{n} lata"
+    return f"{n} lat"
+
+
+def preset_reason(d: WizardDraft) -> str:
+    """One-paragraph explanation stored with the scenario (shown later in the portfolio builder)."""
+    suggested = suggested_profile(d)
+    if suggested is None:
+        return ""
+    text = "; ".join(profile_reasons(d))
+    chosen = chosen_profile(d)
+    if chosen in RISK_PROFILES and chosen != suggested:
+        text += f". Propozycja kreatora: {RISK_PROFILES[suggested].label.lower()}, wybrano jednak {RISK_PROFILES[chosen].label.lower()}"
+    return text[:1].upper() + text[1:] + "."
+
+
+def keep_weights(old_assets: list[str], old_weights: list[float], new_assets: list[str]) -> tuple[list[float], bool]:
+    """Weights after changing the composition: kept instruments keep their weight, added ones get 1/N each,
+    then everything is rescaled to 100%. Returns (weights, whether any old weight was kept)."""
+    old = dict(zip(old_assets, old_weights))
+    n = len(new_assets)
+    raw = [max(old[a], 0.0) if a in old else 1.0 / n for a in new_assets]
+    kept = any(a in old and old[a] > 0 for a in new_assets)
+    total = sum(raw)
+    if not kept or total <= 0:
+        return [1.0 / n] * n, False
+    return [x / total for x in raw], True
+
+
+# --------------------------------------------------------------------------- where to hold the portfolio
+
+WRAPPER_KINDS = ("ikze", "ike", "oki")
+WRAPPER_WHY = {
+    "ikze": "wpłaty obniżają PIT (zwrot reinwestujemy), przy wypłacie po 65 r.ż. 10% podatku – dostęp od 65 lat",
+    "ike": "bez podatku Belki przy wypłacie po 60 r.ż. – dostęp od 60 lat",
+    "oki": "bez Belki, wypłata w każdej chwili; od wartości ponad 100 tys. zł mały podatek roczny ",
+    "taxable": "zwykły rachunek maklerski: pełna swoboda, 19% podatku Belki od zysku",
+}
+
+
+@dataclass(frozen=True)
+class WrapperRow:
+    kind: str  # ikze / ike / oki / taxable
+    owner: str  # self / spouse
+    monthly: float
+
+
+@dataclass(frozen=True)
+class WrapperPlan:
+    rows: tuple[WrapperRow, ...]
+    bridge_years: int  # years between FIRE and IKE access, financed from accessible money
+    accessible_share: float  # share of new contributions kept accessible (OKI / taxable)
+    applies: bool  # False when the person entered own IKE/IKZE/OKI accounts (then their numbers are used)
+
+    def by_kind(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for r in self.rows:
+            out[r.kind] = out.get(r.kind, 0.0) + r.monthly
+        return out
+
+
+def own_wrappers(d: WizardDraft) -> list[AccountAnswer]:
+    return [a for a in d.active_accounts() if a.kind in WRAPPER_KINDS]
+
+
+def wrapper_plan(d: WizardDraft, base: Scenario) -> WrapperPlan:
+    """Rule-of-thumb split of the monthly investment between IKZE, IKE, OKI and a regular account.
+
+    1. The years between FIRE and IKE access (60) must be lived on money available at once (savings + OKI);
+       that part of the goal is kept accessible: share = (spending × bridge years − savings) / (goal − savings).
+    2. The rest goes to IKZE first (PIT deduction), then IKE, up to the annual limits of each person.
+    3. What is left goes to OKI (no Belka, withdrawals any time).
+    The engine then simulates the real effect (locks, limits, taxes) – this only proposes the amounts.
+    """
+    tx = base.household.taxes
+    monthly = d.main_contribution()
+    f = base.fire
+    spend = d.retire_spending * {FireMode.LEAN: f.lean_essential_share, FireMode.FAT: 1 + f.fat_extra_share}.get(d.fire_mode, 1.0)
+    if d.fire_mode == FireMode.BARISTA:
+        spend = max(spend - d.barista_income, 0.0)
+    bridge = max(tx.ike_access_age - d.fire_age, 0)
+    goal = 12 * spend / d.swr if d.swr > 0 else 0.0
+    need = 12 * spend * bridge
+    if goal <= d.savings + 1e-6:
+        share = 1.0 if bridge else 0.0
+    else:
+        share = min(max((need - d.savings) / (goal - d.savings), 0.0), 1.0)
+    accessible = monthly * share
+    locked = monthly - accessible
+    owners = ["self", "spouse"] if d.with_partner else ["self"]
+    rows: list[WrapperRow] = []
+    for kind in ("ikze", "ike"):
+        for owner in owners:
+            if locked <= 1e-6:
+                break
+            if kind == "ikze":
+                se = d.self_employed and owner == "self"
+                cap = (tx.ikze_limit_self_employed if se else tx.ikze_limit) / 12
+            else:
+                cap = tx.ike_limit / 12
+            amount = min(cap, locked)
+            rows.append(WrapperRow(kind, owner, round(amount, -1)))
+            locked -= amount
+    rest = accessible + max(locked, 0.0)
+    if rest > 1e-6 and d.bridge_account == "oki":
+        each = rest / len(owners)  # each person has own OKI tax-free amount
+        rows += [WrapperRow("oki", o, round(each, -1)) for o in owners]
+    elif rest > 1e-6:
+        rows.append(WrapperRow("taxable", "self", round(rest, -1)))
+    rows = [r for r in rows if r.monthly > 0]
+    return WrapperPlan(tuple(rows), bridge, share, applies=d.wrappers and not own_wrappers(d) and monthly > 0)
+
+
+@dataclass(frozen=True)
+class WrapperChoice:
+    bridge_account: str  # oki / taxable – the better place for money that must stay accessible
+    fire_age: dict[str, float | None]  # "oki", "taxable" (bridge variants) and "none" (everything on a regular account)
+
+
+def choose_bridge_account(d: WizardDraft, base: Scenario, nominal_geometric: float | None = None) -> WrapperChoice:
+    """Let the engine decide between OKI and a regular account for the accessible part.
+
+    OKI has no Belka tax but pays a yearly tax on its value, so for large balances held for decades a regular account
+    can come out ahead – the deterministic projection (same model as the rest of the app) picks the earlier FIRE age.
+    """
+    ages: dict[str, float | None] = {}
+    for key in ("oki", "taxable"):
+        ages[key] = quick_projection(d.model_copy(update={"wrappers": True, "bridge_account": key}), base, nominal_geometric).fire_age
+    ages["none"] = quick_projection(d.model_copy(update={"wrappers": False}), base, nominal_geometric).fire_age
+    inf = float("inf")
+    best = "oki" if (ages["oki"] if ages["oki"] is not None else inf) <= (ages["taxable"] if ages["taxable"] is not None else inf) + 1e-9 \
+        else "taxable"
+    return WrapperChoice(best, ages)
+
+
+def apply_preset(s: Scenario, profile: str) -> Scenario:
+    """Return a copy of ``s`` whose portfolio is the ready-made composition of ``profile``."""
+    w = preset_portfolio(profile, s.market.data_source)
+    new = s.model_copy(deep=True)
+    new.portfolio = PortfolioConfig.model_validate({
+        **s.portfolio.model_dump(), "assets": list(w), "weights": list(w.values()), "method": OptimizationMethod.MANUAL,
+        "preset": profile})
+    new.market.benchmark = new.portfolio.assets[0]
+    return new
+
+
 # --------------------------------------------------------------------------- life events
 
 EVENT_TEMPLATES: dict[str, dict] = {
@@ -446,7 +620,7 @@ def draft_from_scenario(s: Scenario, **overrides) -> WizardDraft:
         pension=pension.monthly_amount if pension else 0.0, pension_age=pension.start_age if pension else 65,
         partner_pension=partner.monthly_amount if partner else 0.0, partner_pension_age=partner.start_age if partner else 65,
         barista_income=f.barista_monthly_income, barista_end_age=f.barista_end_age,
-        risk_choice="keep", events=events,
+        risk_choice="keep", events=events, wrappers=False,
         inflation=p.inflation, swr=f.swr, life_horizon=p.life_horizon_age,
         mode="full" if (owned or events) else "quick",
     )
@@ -486,15 +660,23 @@ def build_scenario(d: WizardDraft, base: Scenario) -> Scenario:
     profile_key = chosen_profile(d)
     if profile_key and profile_key != "keep" and source != "csv":
         w = preset_portfolio(profile_key, source)
-        portfolio = s.portfolio.model_copy(update={"assets": list(w), "weights": list(w.values()), "method": OptimizationMethod.MANUAL})
+        portfolio = s.portfolio.model_copy(update={"assets": list(w), "weights": list(w.values()), "method": OptimizationMethod.MANUAL,
+                                                   "preset": profile_key})
         s.market.benchmark = portfolio.assets[0]
     else:
         portfolio = s.portfolio
+    if suggested_profile(d):  # remember what the wizard proposed and why (the portfolio builder shows it)
+        portfolio = portfolio.model_copy(update={"suggested_preset": suggested_profile(d), "preset_reason": preset_reason(d)})
 
     hh = s.household.model_dump()
     accounts = [WrapperAccount(kind=a.kind, owner=a.owner, balance=a.balance, monthly_own=a.monthly_own,
                                monthly_employer=a.monthly_employer if a.kind in WITH_EMPLOYER else 0.0)
                 for a in d.active_accounts()]
+    plan = wrapper_plan(d, s)
+    if plan.applies:  # starting portfolio held in tax wrappers – their contributions come out of the main portfolio
+        wrapped = [r for r in plan.rows if r.kind != "taxable"]  # "taxable" = stays in the main portfolio
+        accounts += [WrapperAccount(kind=r.kind, owner=r.owner, monthly_own=r.monthly) for r in wrapped]
+        profile["monthly_contribution"] = max(profile["monthly_contribution"] - sum(r.monthly for r in wrapped), 0.0)
     # bonds held in IKE are edited on the "Majątek i konta" page – keep them as they are
     kept_bonds = [b for b in s.household.bonds.holdings if b.wrapper == "ike"] if d.start_from == "active" else []
     bonds = kept_bonds + [BondHolding(code=b.code, owner=b.owner, value=b.value, monthly_purchase=b.monthly)
@@ -506,7 +688,9 @@ def build_scenario(d: WizardDraft, base: Scenario) -> Scenario:
         taxes["pit_marginal_rate"] = estimate_pit_marginal_rate(d.income)
     hh.update(
         taxes=taxes,
-        enabled=bool(d.with_partner or accounts or bonds or has_metals or has_rent),
+        # always on: models the 19% Belka tax on the main (regular) account, so plans with and without
+        # IKE/IKZE/OKI are compared fairly
+        enabled=True,
         joint_planning=d.with_partner, spouse_age=d.partner_age, self_employed=d.self_employed,
         accounts=accounts,
         metals=PreciousMetals.model_validate({**s.household.metals.model_dump(),

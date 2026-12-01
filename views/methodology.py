@@ -40,6 +40,19 @@ roczne wydatki *E* z bezpieczną stopą wypłat *SWR (Safe Withdrawal Rate)*.
     with st.expander("Kapitał jako wartość bieżąca wypłat (horyzont skończony)"):
         st.latex(r"C_{PV} = \sum_{m=0}^{M-1} \frac{\max(E_m - I_m, 0)}{(1+r_m)^{m}}")
         st.markdown("Uzupełnienie reguły SWR: uwzględnia emeryturę i inne dochody oraz skończony horyzont życia.")
+    with st.expander("Kreator: portfel startowy i konta z ulgą podatkową"):
+        st.markdown(
+            "**Portfel startowy.** Cztery pytania (reakcja na spadek, priorytet, doświadczenie, poduszka) dają 0–12 pkt, "
+            "±1 pkt za horyzont (<10 / ≥20 lat do FIRE); deklaracja sprzedaży wszystkiego przy spadku ogranicza profil do "
+            "zrównoważonego. Profile Ostrożny / Zrównoważony / Wzrostowy / Dynamiczny mają stałe wagi klas aktywów "
+            "(akcje 30 / 60 / 75 / 90%) mapowane na instrumenty źródła danych; te same portfele mają przykładowe scenariusze.\n\n"
+            "**Gdzie trzymać portfel.** IKZE, IKE i OKI to „opakowania” – inwestują w ten sam portfel co rachunek główny. "
+            "Reguła podziału miesięcznej wpłaty: (1) część celu potrzebna na lata między FIRE a dostępem do IKE "
+            "(wydatki × lata − oszczędności) / (cel − oszczędności) zostaje dostępna od ręki; (2) reszta wypełnia limity IKZE, "
+            "potem IKE (każdej osoby); (3) nadwyżka i część dostępna trafiają na OKI albo zwykły rachunek – wybór rozstrzyga "
+            "projekcja deterministyczna (wcześniejszy wiek FIRE), bo OKI płaci roczny podatek od wartości, a rachunek "
+            "zwykły 19% od zysku przy sprzedaży. Plany z kreatora zawsze uwzględniają podatek Belki na rachunku głównym, "
+            "żeby porównanie wariantów było rzetelne.")
 
 with tabs[1]:
     st.markdown("**Teoria portfelowa Markowitza** – inwestor wybiera portfel na podstawie oczekiwanej stopy zwrotu i wariancji.")

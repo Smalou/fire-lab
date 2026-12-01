@@ -143,6 +143,12 @@ class PortfolioConfig(_Base):
     max_weight: float = Field(1.0, ge=0.0, le=2.0)
     allow_short: bool = False
     management_fee: float = Field(0.003, ge=0.0, le=0.05, description="Annual cost (TER + platform)")
+    # Ready-made starting portfolio (risk profile key from services.wizard.RISK_PROFILES):
+    # ``preset`` – profile whose composition is applied now (None once weights are changed by hand or optimised);
+    # ``suggested_preset`` / ``preset_reason`` – what the setup wizard proposed for this person and why.
+    preset: str | None = None
+    suggested_preset: str | None = None
+    preset_reason: str = ""
 
     @model_validator(mode="after")
     def _check_weights(self) -> "PortfolioConfig":

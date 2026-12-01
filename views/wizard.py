@@ -8,6 +8,7 @@ import streamlit as st
 from pydantic import ValidationError
 
 from components import illustrations as il
+from components import preset_ui
 from components import wizard_ui as ui
 from components.charts import accumulation_chart
 from components.formatting import fmt_age, fmt_money, fmt_pct, nearest, years_pl
@@ -381,24 +382,77 @@ def step_risk() -> None:
         st.button("Wróć do propozycji", icon=":material/undo:", type="tertiary", key="ui_wz_risk_reset",
                   on_click=lambda: setattr(d, "risk_choice", None))
     if choice in wz.RISK_PROFILES:
-        p = wz.RISK_PROFILES[choice]
-        with st.container(border=True):
-            c1, c2 = st.columns([3, 2], vertical_alignment="center")
-            with c1:
-                st.markdown(f"#### {p.icon} {p.label}")
-                st.markdown(p.blurb)
-                stocks = sum(v for k, v in p.classes.items() if k.endswith("equity"))
-                st.markdown(f"- Akcje: **{fmt_pct(stocks, 0)}**, reszta to bezpieczniejsze aktywa\n"
-                            f"- W bardzo złym roku portfel może stracić ok. **{fmt_pct(-p.worst_year, 0)}** "
-                            f"(przy {fmt_money(100_000)} to {fmt_money(-p.worst_year * 100_000)})")
-                if BASE.market.data_source == "csv":
-                    st.caption("Masz wczytany własny plik CSV – skład portfela zostanie bez zmian.")
-            with c2:
-                labels_cls = catalog.asset_class_labels()
-                for cls_key, wgt in sorted(p.classes.items(), key=lambda kv: -kv[1]):
-                    st.progress(wgt, text=f"{labels_cls.get(cls_key, cls_key)} · **{fmt_pct(wgt, 0)}**")
+        reasons = wz.profile_reasons(d) if choice == suggested else None
+        preset_ui.profile_card(choice, BASE.market.data_source, reasons,
+                               title=f"Twój portfel startowy: {wz.RISK_PROFILES[choice].label.lower()}")
+        st.caption("To gotowy, prosty punkt wyjścia. Po zapisaniu planu możesz go dopracować w Konstruktorze portfela.")
     elif choice == "keep":
         st.caption("Zostawiamy skład portfela z obecnego scenariusza – zmienisz go w Konstruktorze portfela.")
+    where_to_hold()
+
+
+def where_to_hold() -> None:
+    """IKZE / IKE / OKI as the 'wrapper' of the starting portfolio, with the effect on the FIRE age."""
+    st.markdown("##### :material/account_balance_wallet: Gdzie trzymać ten portfel?")
+    st.caption("Te same fundusze możesz kupować na zwykłym rachunku maklerskim albo w ramach kont z ulgą podatkową. "
+               "IKZE, IKE i OKI nie są osobną inwestycją – to „opakowanie”, w którym trzymasz akcje, ETF-y czy obligacje, "
+               "żeby nie płacić 19% podatku Belki od zysków.")
+    own = wz.own_wrappers(d)
+    if own:
+        st.info("Uwzględniamy konta, które podano w kroku „Konta i inne aktywa”. Twoje wpłaty na nie są inwestowane "
+                "w ten sam portfel startowy.", icon=ICONS["info"])
+        rows = [(a.kind, a.owner, a.monthly_own) for a in own if a.monthly_own > 0]
+        if d.main_contribution() > 0:
+            rows.append(("taxable", "self", d.main_contribution()))
+        preset_ui.wrapper_rows(rows, d.with_partner)
+        return
+    ui.bind(st.toggle, "Inwestuj przez IKZE, IKE i OKI (zalecane)", d, "wrappers",
+            help="Rozkładamy kwotę, którą odkładasz co miesiąc, na konta z ulgą podatkową z uwzględnieniem limitów wpłat "
+                 "i tego, od kiedy można z nich wypłacać.")
+    if not d.wrappers:
+        st.caption(f"Całość ({fmt_money(d.main_contribution())}/mies.) trafia na zwykły rachunek maklerski – "
+                   "od zysków zapłacisz 19% podatku Belki.")
+        return
+    choice = None
+    if not wz.blocking(d):
+        try:
+            nominal, _ = _market_return(d)
+            choice = _bridge_choice(d.model_dump_json(exclude={"bridge_account"}), BASE.model_dump_json(), nominal)
+            d.bridge_account = choice.bridge_account
+        except (ValidationError, ValueError):
+            choice = None
+    plan = wz.wrapper_plan(d, BASE)
+    if not plan.rows:
+        return
+    preset_ui.wrapper_rows([(r.kind, r.owner, r.monthly) for r in plan.rows], d.with_partner)
+    where = "na OKI" if d.bridge_account == "oki" else "na zwykłym rachunku maklerskim"
+    if plan.bridge_years:
+        st.caption(f"Planujesz FIRE w wieku {d.fire_age} lat, a z IKE bez podatku wypłacisz od 60. roku życia. "
+                   f"Na {wz.years_word(plan.bridge_years)} przerwy potrzebujesz pieniędzy dostępnych od ręki, dlatego ok. "
+                   f"{fmt_pct(plan.accessible_share, 0)} wpłat trzymamy {where}, a resztę na kontach emerytalnych.")
+    else:
+        st.caption(f"Planujesz FIRE po 60. roku życia, więc najpierw wykorzystujemy limity IKZE i IKE, a nadwyżkę trzymamy {where}.")
+    if choice is None:
+        return
+    ages = choice.fire_age
+    other = "taxable" if d.bridge_account == "oki" else "oki"
+    if ages[d.bridge_account] is not None and ages[other] is not None and d.bridge_account in plan.by_kind():
+        st.caption(f"Dlaczego {where.removeprefix('na ')}? Policzyliśmy oba warianty: FIRE w wieku {fmt_age(ages[d.bridge_account])} "
+                   f"zamiast {fmt_age(ages[other])}. OKI nie płaci Belki, ale co roku płaci podatek od wartości konta – "
+                   "przy dużych kwotach trzymanych latami zwykły rachunek bywa korzystniejszy.")
+    with_acc, without = ages[d.bridge_account], ages["none"]
+    if with_acc is not None and without is not None and without - with_acc >= 0.05:
+        st.success(f"Dzięki kontom z ulgą podatkową FIRE możliwe w wieku **{fmt_age(with_acc)}** zamiast {fmt_age(without)} "
+                   f"przy wszystkim na zwykłym rachunku (o {years_pl(round(without - with_acc, 1))} wcześniej).",
+                   icon=":material/savings:")
+    elif with_acc is not None and without is not None:
+        st.caption(f"Wiek FIRE z kontami: {fmt_age(with_acc)}, wszystko na zwykłym rachunku: {fmt_age(without)}. Zysk z ulg "
+                   "widać głównie po FIRE – wypłaty z IKE, IKZE i OKI są nieopodatkowane lub opodatkowane niżej.")
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def _bridge_choice(draft_json: str, base_json: str, nominal: float | None) -> wz.WrapperChoice:
+    return wz.choose_bridge_account(wz.WizardDraft.model_validate_json(draft_json), Scenario.model_validate_json(base_json), nominal)
 
 
 def step_events() -> None:
@@ -442,6 +496,15 @@ def _summary_card(col, step_key: str, lines: list[str]) -> None:
         st.markdown("  \n".join(lines))
 
 
+def _held_summary() -> str:
+    plan = wz.wrapper_plan(d, BASE)
+    if plan.applies:
+        return "Przez " + ", ".join(f"{preset_ui.WRAPPER_LABELS[k]} {fmt_money(v)}" for k, v in plan.by_kind().items())
+    if wz.own_wrappers(d):
+        return "Przez Twoje konta IKE/IKZE/OKI"
+    return "Na zwykłym rachunku maklerskim"
+
+
 def step_summary() -> None:
     st.subheader("Sprawdź i zapisz", anchor=False)
     st.caption("Ołówkiem wrócisz do dowolnego kroku. Nic jeszcze nie zostało zapisane.")
@@ -456,7 +519,8 @@ def step_summary() -> None:
         ("cel", [f"{wz.MODE_INFO[d.fire_mode][0]} FIRE w wieku {d.fire_age} lat",
                  f"Wydatki po FIRE {fmt_money(d.retire_spending)}/mies., ZUS {fmt_money(d.pension)} od {d.pension_age} lat"]),
         ("ryzyko", [f"Portfel: {wz.RISK_PROFILES[prof].label.lower()}" if prof in wz.RISK_PROFILES else
-                    ("Portfel: bez zmian" if prof == "keep" else "Portfel domyślny – nie wybrano profilu")]),
+                    ("Portfel: bez zmian" if prof == "keep" else "Portfel domyślny – nie wybrano profilu"),
+                    _held_summary()]),
     ]
     if d.mode == "full":
         n_bonds = len(d.active_bonds())
@@ -503,6 +567,9 @@ def save_plan(target: str, run_mc: bool) -> None:
     with st.status("Zapisuję Twój plan…", expanded=True) as status:
         st.write(":material/fact_check: Sprawdzam odpowiedzi")
         try:
+            if d.wrappers and not wz.own_wrappers(d):  # answers may have changed since the risk step
+                d.bridge_account = _bridge_choice(d.model_dump_json(exclude={"bridge_account"}), BASE.model_dump_json(),
+                                                  _market_return(d)[0]).bridge_account
             s = wz.build_scenario(d, BASE)
         except (ValidationError, ValueError) as exc:
             status.update(label="Nie udało się utworzyć planu", state="error")
@@ -580,8 +647,10 @@ def result_view() -> None:
             with st.container(horizontal=True, gap="small"):
                 st.button("Zmień cel", icon=":material/flag:", on_click=ui.go, args=("cel",), key="ui_wz_fix_goal")
                 st.button("Zmień budżet", icon=":material/payments:", on_click=ui.go, args=("budzet",), key="ui_wz_fix_budget")
+    portfolio_next_step(s)
     st.markdown("**Co dalej?**")
     with st.container(horizontal=True, gap="small"):
+        st.page_link("views/portfolio_builder.py", label="Konstruktor portfela", icon=ICONS["portfolio"])
         st.page_link("views/command_center.py", label="Zobacz podsumowanie", icon=ICONS["home"])
         st.page_link("views/risk_lab.py", label="Szanse i ryzyko", icon=ICONS["risk"])
         st.page_link("views/post_fire.py", label="Życie po FIRE", icon=ICONS["post_fire"])
@@ -589,6 +658,31 @@ def result_view() -> None:
     if st.button("Zacznij nowy plan", icon=":material/restart_alt:", key="ui_wz_restart"):
         del st.session_state[ui.WIZARD]
         ui.welcome_dialog()
+
+
+def portfolio_next_step(s: Scenario) -> None:
+    """Bridge to the portfolio builder: what was chosen, why, and one clear next step."""
+    pf = s.portfolio
+    st.markdown("**Twój portfel startowy**")
+    if pf.preset in wz.RISK_PROFILES:
+        reasons = wz.profile_reasons(d) if pf.preset == pf.suggested_preset else None
+        preset_ui.profile_card(pf.preset, s.market.data_source, reasons,
+                               title=f"Portfel {wz.RISK_PROFILES[pf.preset].label.lower()}")
+        text = ("Obliczenia powyżej zakładają właśnie ten portfel. W Konstruktorze zobaczysz jego ryzyko, porównasz go "
+                "z pozostałymi gotowymi portfelami albo zoptymalizujesz wagi.")
+    else:
+        st.caption("Zostawiliśmy skład portfela z poprzedniego scenariusza.")
+        text = "W Konstruktorze sprawdzisz jego ryzyko albo zamienisz go na gotowy portfel dobrany do Twoich odpowiedzi."
+    rows = preset_ui.scenario_wrappers(s)
+    if rows:
+        with st.expander("Gdzie trzymasz ten portfel – miesięczne wpłaty", icon=":material/account_balance_wallet:",
+                         expanded=any(k != "taxable" for k, _, _ in rows)):
+            preset_ui.wrapper_rows(rows, s.household.joint_planning)
+    with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+        st.markdown(text, width="stretch")
+        if st.button("Dopracuj portfel", type="primary", icon=":material/arrow_forward:", icon_position="right",
+                     key="ui_wz_to_portfolio", width="content"):
+            st.switch_page("views/portfolio_builder.py")
 
 
 # =========================================================================== live preview

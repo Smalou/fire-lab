@@ -98,8 +98,8 @@ def test_scenario_clone_and_export(app):
 def test_household_scenario_end_to_end():
     at = AppTest.from_file(APP, default_timeout=300).run()
     box = next(x for x in at.selectbox if x.label == "Aktywny scenariusz")
-    assert "Rodzina z kontami" in box.options[3]
-    box.select_index(3).run()
+    assert "Rodzina z kontami" in box.options[4]
+    box.select_index(4).run()
     at.switch_page("views/household.py").run()
     _ok(at)
     labels = [m.label for m in at.metric]

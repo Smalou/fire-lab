@@ -16,58 +16,49 @@ from core.models import (
     InvestorProfile,
     MarketSettings,
     PortfolioConfig,
-    RetirementRule,
     Scenario,
-    SimulationSettings,
-    WithdrawalSettings,
 )
 from services import catalog
+from services.wizard import RISK_PROFILES, preset_portfolio
 
 APP_TAG = "FIRE Lab"
 
 
-def _portfolio(weights: dict[str, float], fee: float = 0.003) -> PortfolioConfig:
-    return PortfolioConfig(assets=list(weights), weights=list(weights.values()), management_fee=fee)
+EXAMPLE_PREFIX = "Przykład · "
+
+
+def _preset(profile: str) -> PortfolioConfig:
+    w = preset_portfolio(profile, "demo")
+    return PortfolioConfig(assets=list(w), weights=list(w.values()), preset=profile)
 
 
 def default_scenarios() -> list[Scenario]:
+    """Examples: the same person with each of the wizard's four ready-made portfolios, plus a household with accounts.
+
+    Keeping everything but the portfolio identical makes the comparison page show the effect of risk alone.
+    """
     pension = [IncomeSource(name="Emerytura publiczna", monthly_amount=2_500, start_age=65)]
-    balanced = Scenario(
-        name="Zrównoważony",
-        description="Portfel globalny 70/30, przejście na FIRE w wieku 50 lat.",
-        profile=InvestorProfile(current_age=32, fire_age=50, initial_capital=150_000, monthly_contribution=4_000),
-        fire=FireSettings(swr=0.04, incomes=pension),
-        portfolio=_portfolio(catalog.default_portfolio("demo")),
-        market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
-    )
-    aggressive = Scenario(
-        name="Agresywny",
-        description="Portfel akcyjny 85/15, wyższe wpłaty, FIRE możliwie wcześnie (po osiągnięciu celu).",
-        profile=InvestorProfile(current_age=32, fire_age=45, initial_capital=150_000, monthly_contribution=5_000,
-                                monthly_expenses=7_500, retirement_monthly_expenses=7_500),
-        fire=FireSettings(swr=0.04, retirement_rule=RetirementRule.WHEN_TARGET_REACHED, max_work_age=60, incomes=pension),
-        portfolio=_portfolio({"SYN_GLOBAL": 0.55, "SYN_US": 0.15, "SYN_EM": 0.15, "SYN_BONDS": 0.10, "SYN_GOLD": 0.05}),
-        market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
-        simulation=SimulationSettings(fat_tails=True),
-    )
-    conservative = Scenario(
-        name="Konserwatywny",
-        description="Portfel 35/65 z przewagą obligacji, ostrożna stopa wypłat 3,5%, FIRE w wieku 55 lat.",
-        profile=InvestorProfile(current_age=32, fire_age=55, initial_capital=150_000, monthly_contribution=3_500,
-                                retirement_monthly_expenses=7_000),
-        fire=FireSettings(swr=0.035, incomes=pension),
-        portfolio=_portfolio({"SYN_GLOBAL": 0.30, "SYN_EUROPE": 0.05, "SYN_BONDS": 0.45, "SYN_GOLD": 0.10, "SYN_CASH": 0.10}),
-        market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
-        withdrawal=WithdrawalSettings(initial_rate=0.035),
-    )
+    examples = []
+    for key in ("ostrozny", "zrownowazony", "wzrostowy", "dynamiczny"):
+        rp = RISK_PROFILES[key]
+        stocks = sum(v for k, v in rp.classes.items() if k.endswith("equity"))
+        examples.append(Scenario(
+            name=EXAMPLE_PREFIX + rp.label,
+            description=(f"Przykład: 32 lata, 150 tys. zł, odkłada 4 000 zł miesięcznie, cel FIRE w wieku 50 lat. "
+                         f"Portfel {rp.label.lower()} (akcje {round(stocks * 100)}%) – taki sam jak w kreatorze."),
+            profile=InvestorProfile(current_age=32, fire_age=50, initial_capital=150_000, monthly_contribution=4_000),
+            fire=FireSettings(swr=0.04, incomes=pension),
+            portfolio=_preset(key),
+            market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
+        ))
     household = Scenario(
-        name="Rodzina z kontami",
-        description="Para 35/34 lata: IKE, IKZE, PPK, obligacje EDO, kruszce i mieszkanie na wynajem; wspólny FIRE w wieku 52 lat.",
+        name=EXAMPLE_PREFIX + "Rodzina z kontami",
+        description="Para 35/34 lata: IKE, IKZE, PPK, obligacje EDO, kruszce i mieszkanie na wynajem; wspólny FIRE w wieku 52 lat, portfel wzrostowy.",
         profile=InvestorProfile(current_age=35, fire_age=52, initial_capital=120_000, monthly_net_income=18_000,
                                 monthly_expenses=11_000, monthly_contribution=3_000, retirement_monthly_expenses=9_500),
         fire=FireSettings(swr=0.04, incomes=[IncomeSource(name="Emerytura publiczna", monthly_amount=2_500, start_age=65),
                                              IncomeSource(name="Emerytura małżonka", monthly_amount=2_200, start_age=66)]),
-        portfolio=_portfolio(catalog.default_portfolio("demo")),
+        portfolio=_preset("wzrostowy"),
         market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
         household=HouseholdSettings.model_validate({
             "enabled": True, "joint_planning": True, "spouse_age": 34, "main_account_basis_share": 0.8,
@@ -84,7 +75,7 @@ def default_scenarios() -> list[Scenario]:
                        "start_age": 35, "reinvest_share": 1.0},
         }),
     )
-    return [balanced, aggressive, conservative, household]
+    return [*examples, household]
 
 
 def clone(s: Scenario, name: str | None = None) -> Scenario:
