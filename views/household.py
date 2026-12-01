@@ -14,7 +14,7 @@ from components.layout import context_guard, data_badge, page_header
 from components.theme import ICONS
 from components.validation import polish_errors
 from core import bonds as bond_model
-from core.accounts import KIND_LABELS, OWNER_LABELS, build_accounts, estimate_pit_marginal_rate
+from core.accounts import KIND_LABELS, OWNER_LABELS, build_accounts, estimate_pit_marginal_rate, oki_qualifying_share
 from core.fire import build_plan
 from core.models import HouseholdSettings
 from services import analytics, state
@@ -201,11 +201,17 @@ with st.form("household_form"):
         refund = c1.toggle("Reinwestuj zwrot podatku za IKZE", value=tx.reinvest_ikze_refund)
         early_ike = c2.toggle("Dopuszczaj wcześniejszy zwrot z IKE (z Belką)", value=tx.allow_early_ike,
                               help="Ostatnia deska ratunku przed 60. rokiem życia: wypłata z IKE z 19% podatkiem od zysku.")
-        oki_q = c3.select_slider("OKI: udział aktywów kwalifikowanych", [x / 10 for x in range(0, 11)],
-                                 value=min([x / 10 for x in range(0, 11)], key=lambda x: abs(x - tx.oki_qualifying_share)),
-                                 format_func=lambda x: fmt_pct(x, 0),
-                                 help="Polskie akcje, obligacje i fundusze z ≥70% takich aktywów korzystają z kwoty wolnej 100 tys. zł. "
-                                      "Zagraniczne ETF-y – nie.")
+        auto_q = oki_qualifying_share(s.model_copy(update={"household": hh.model_copy(update={"taxes": tx.model_copy(
+            update={"oki_qualifying_from_portfolio": True})})}))
+        q_opts = ["auto"] + [x / 10 for x in range(0, 11)]
+        oki_q = c3.selectbox("OKI: udział aktywów kwalifikowanych", q_opts,
+                             index=0 if tx.oki_qualifying_from_portfolio else
+                             1 + min(range(11), key=lambda i: abs(i / 10 - tx.oki_qualifying_share)),
+                             format_func=lambda x: f"Ze składu portfela ({fmt_pct(auto_q, 0)})" if x == "auto" else fmt_pct(x, 0),
+                             help="Z kwoty wolnej 100 tys. zł korzystają tylko aktywa kwalifikowane: akcje spółek z kapitałem "
+                                  "w złotych, obligacje w złotych i fundusze z ≥70% takich aktywów (np. polskie ETF-y na WIG20). "
+                                  "Zagraniczne ETF-y są niekwalifikowane – podatek od pierwszej złotówki. „Ze składu portfela” "
+                                  "liczy udział instrumentów oznaczonych w katalogu jako kwalifikowane.")
         c1, c2, c3, c4 = st.columns(4)
         ike_lim = c1.number_input("Limit IKE (PLN/rok)", 0.0, 1e6, tx.ike_limit, 100.0, format="%.0f")
         ikze_lim = c2.number_input("Limit IKZE (PLN/rok)", 0.0, 1e6, tx.ikze_limit, 100.0, format="%.0f")
@@ -263,7 +269,9 @@ if submitted:
                        "tax_rate": rent_tax / 100, "start_age": int(rent_start), "end_age": int(rent_end) or None,
                        "reinvest_share": rent_reinv},
             "taxes": {**tx.model_dump(), "belka_rate": belka / 100, "ikze_withdrawal_tax": ikze_tax / 100, "pit_marginal_rate": pit,
-                      "reinvest_ikze_refund": refund, "allow_early_ike": early_ike, "oki_qualifying_share": oki_q,
+                      "reinvest_ikze_refund": refund, "allow_early_ike": early_ike,
+                      "oki_qualifying_from_portfolio": oki_q == "auto",
+                      "oki_qualifying_share": tx.oki_qualifying_share if oki_q == "auto" else oki_q,
                       "ike_limit": ike_lim, "ikze_limit": ikze_lim, "ikze_limit_self_employed": ikze_lim_se,
                       "ppk_state_annual": ppk_state, "ike_access_age": int(ike_age), "ikze_access_age": int(ikze_age),
                       "ppk_access_age": int(ppk_age), "ppe_access_age": int(ppe_age), "oki_value_tax": oki_rate / 100, "oki_rate_from_nbp": oki_nbp,

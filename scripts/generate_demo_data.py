@@ -47,11 +47,31 @@ def main() -> None:
     price_df = pd.DataFrame(prices, index=dates, columns=ASSETS).round(6)
     # income paid in month t = yield/12 * previous total-return price (already included in the index)
     income = pd.DataFrame(price_df.shift(1).to_numpy() * YIELD / 12, index=dates, columns=ASSETS).iloc[1:].round(6)
+    price_df, income = add_polish_equity(price_df, income, dates)
     price_df.index.name = income.index.name = "date"
     OUT.mkdir(parents=True, exist_ok=True)
     price_df.to_csv(OUT / "synthetic_monthly_prices.csv")
     income.to_csv(OUT / "synthetic_monthly_income.csv")
     print(f"Zapisano {len(price_df)} miesięcy syntetycznych danych do {OUT}")
+
+
+# Polish equities (OKI-qualifying asset), added afterwards with a separate seed so the original series stay identical:
+# beta to European equities plus an idiosyncratic Student-t shock.
+PL_BETA, PL_IDIO_VOL, PL_MU, PL_YIELD = 0.9, 0.17, 0.080, 0.030
+
+
+def add_polish_equity(price_df: pd.DataFrame, income: pd.DataFrame, dates) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rng = np.random.default_rng(SEED + 1)
+    eu = np.log(price_df["SYN_EUROPE"]).diff().dropna().to_numpy()
+    n = len(eu)
+    g = rng.chisquare(DOF, size=n) / DOF
+    idio = rng.standard_normal(n) * PL_IDIO_VOL / np.sqrt(12) * np.sqrt((DOF - 2) / DOF) / np.sqrt(g)
+    log_r = PL_BETA * (eu - eu.mean()) + idio
+    log_r += np.log1p(PL_MU / 12) - log_r.mean()
+    pl = np.concatenate([[100.0], 100 * np.exp(np.cumsum(log_r))])
+    price_df = price_df.assign(SYN_PL=np.round(pl, 6))
+    income = income.assign(SYN_PL=np.round(price_df["SYN_PL"].shift(1).to_numpy()[1:] * PL_YIELD / 12, 6))
+    return price_df, income
 
 
 if __name__ == "__main__":

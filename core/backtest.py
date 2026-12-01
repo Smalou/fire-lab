@@ -34,7 +34,7 @@ STRATEGY_LABELS: dict[str, str] = {
 }
 ESTIMATED = {"min_variance", "max_sharpe", "risk_parity"}
 REBALANCE_STEP = {"none": None, "monthly": 1, "quarterly": 3, "semiannual": 6, "annual": 12}
-EQUITY_CLASSES = {"global_equity", "us_equity", "europe_equity", "em_equity"}
+EQUITY_CLASSES = {"global_equity", "us_equity", "europe_equity", "em_equity", "pl_equity"}
 
 
 @dataclass

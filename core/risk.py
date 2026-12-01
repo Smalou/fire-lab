@@ -47,26 +47,26 @@ def percentile_table(values: np.ndarray, axis: int = 0) -> dict[int, np.ndarray]
 HYPOTHETICAL_SCENARIOS: dict[str, dict] = {
     "Globalny krach akcyjny": {
         "months": 18,
-        "shocks": {"global_equity": -0.45, "us_equity": -0.45, "europe_equity": -0.50, "em_equity": -0.55,
+        "shocks": {"global_equity": -0.45, "us_equity": -0.45, "europe_equity": -0.50, "em_equity": -0.55, "pl_equity": -0.55,
                    "bonds": 0.08, "gold": 0.15, "cash": 0.02},
         "description": "Spadek akcji o 45–55% w ciągu 18 miesięcy, ucieczka do obligacji i złota.",
     },
     "Stagflacja": {
         "months": 24,
-        "shocks": {"global_equity": -0.25, "us_equity": -0.25, "europe_equity": -0.28, "em_equity": -0.30,
+        "shocks": {"global_equity": -0.25, "us_equity": -0.25, "europe_equity": -0.28, "em_equity": -0.30, "pl_equity": -0.30,
                    "bonds": -0.18, "gold": 0.25, "cash": 0.04},
         "description": "Równoczesne spadki akcji i obligacji przy wysokiej inflacji (jak w 2022 r., ale dłużej).",
     },
     "Umocnienie PLN o 20%": {
         "months": 12,
-        "shocks": {"global_equity": -0.20, "us_equity": -0.20, "europe_equity": -0.20, "em_equity": -0.20,
+        "shocks": {"global_equity": -0.20, "us_equity": -0.20, "europe_equity": -0.20, "em_equity": -0.20, "pl_equity": -0.20,
                    "bonds": -0.20, "gold": -0.20, "cash": -0.20},
         "foreign_only": True,
         "description": "Spadek wartości aktywów zagranicznych w PLN wyłącznie z powodu kursu walutowego.",
     },
     "Dekada stracona": {
         "months": 120,
-        "shocks": {"global_equity": -0.10, "us_equity": -0.10, "europe_equity": -0.15, "em_equity": -0.10,
+        "shocks": {"global_equity": -0.10, "us_equity": -0.10, "europe_equity": -0.15, "em_equity": -0.10, "pl_equity": -0.15,
                    "bonds": 0.20, "gold": 0.30, "cash": 0.15},
         "description": "Dziesięć lat stagnacji rynku akcji (por. 2000–2009).",
     },

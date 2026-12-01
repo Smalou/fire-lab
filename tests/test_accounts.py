@@ -112,11 +112,11 @@ def test_ppk_payout_25_percent_then_120_instalments():
 
 def test_oki_value_tax_above_threshold():
     acc = [WrapperAccount(kind="oki", balance=300_000)]
-    s = scenario(capital=0, spend=0.0, fire=60, accounts=acc, taxes=TaxRules(oki_qualifying_share=1.0))
+    s = scenario(capital=0, spend=0.0, fire=60, accounts=acc, taxes=TaxRules(oki_qualifying_share=1.0, oki_qualifying_from_portfolio=False))
     plan = build_plan(s, 0.0)
     x12 = run_lifecycle(np.zeros((1, plan.n_months)), plan, WS, capture_month=12).captured["x"][0, 0]
     assert x12 == pytest.approx(300_000 - 0.0085 * 200_000)
-    s2 = scenario(capital=0, spend=0.0, fire=60, accounts=acc, taxes=TaxRules(oki_qualifying_share=0.0))
+    s2 = scenario(capital=0, spend=0.0, fire=60, accounts=acc, taxes=TaxRules(oki_qualifying_share=0.0, oki_qualifying_from_portfolio=False))
     plan2 = build_plan(s2, 0.0)
     x12b = run_lifecycle(np.zeros((1, plan2.n_months)), plan2, WS, capture_month=12).captured["x"][0, 0]
     assert x12b == pytest.approx(300_000 * (1 - 0.0085))
@@ -292,3 +292,20 @@ def test_belka_on_dividends_in_taxable_account():
     # without household accounts (no tax model) the yield changes nothing
     s0 = Scenario(profile=prof)
     assert build_plan(s0, 0.0, income_yield=0.03).taxable_income_yield == 0.0
+
+
+def test_oki_qualifying_share_from_portfolio():
+    """Only PLN / Polish-market instruments count towards the OKI tax-free amount; foreign ETFs do not."""
+    from core.accounts import oki_qualifying_share
+    from core.models import PortfolioConfig
+    from services import catalog
+
+    assert {"SYN_PL", "ETFBW20TR.WA", "ETFBM40TR.WA", "ETFBTBSP.WA"} <= catalog.oki_qualifying_ids()
+    assert not {"ACWI", "SYN_GLOBAL", "AGG", "SYN_BONDS"} & catalog.oki_qualifying_ids()
+    s = scenario(capital=0, spend=0.0, fire=60, accounts=[WrapperAccount(kind="oki", balance=300_000)])
+    s.portfolio = PortfolioConfig(assets=["SYN_GLOBAL", "SYN_PL", "SYN_BONDS"], weights=[0.5, 0.3, 0.2])
+    assert oki_qualifying_share(s) == pytest.approx(0.3)
+    s.portfolio = PortfolioConfig(assets=["SYN_GLOBAL", "SYN_BONDS"], weights=[0.8, 0.2])
+    assert oki_qualifying_share(s) == 0.0, "a global ETF portfolio gets no OKI tax-free amount"
+    s.household.taxes = s.household.taxes.model_copy(update={"oki_qualifying_from_portfolio": False, "oki_qualifying_share": 0.4})
+    assert oki_qualifying_share(s) == pytest.approx(0.4)
