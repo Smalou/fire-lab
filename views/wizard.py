@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from components import illustrations as il
 from components import preset_ui
 from components import wizard_ui as ui
-from components.charts import accumulation_chart
+from components.charts import accumulation_chart, show_chart
 from components.formatting import fmt_age, fmt_money, fmt_pct, nearest, years_pl
 from components.layout import page_header
 from components.theme import ICONS
@@ -783,7 +783,7 @@ def preview() -> None:
         fig = accumulation_chart(table, capital, fire_age, height=230)
         fig.update_layout(showlegend=False, margin=dict(l=4, r=4, t=8, b=4))
         fig.update_yaxes(title=None)
-        st.plotly_chart(fig, config={"displayModeBar": False}, key="ui_wz_preview_chart")
+        show_chart(fig, config={"displayModeBar": False}, key="ui_wz_preview_chart")
         if basis == "data":
             real = (1 + nominal) / (1 + d.inflation) - 1
             src = "syntetycznych danych demo" if BASE.market.data_source == "demo" else "zapisanych danych rynkowych"

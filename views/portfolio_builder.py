@@ -8,12 +8,13 @@ import plotly.graph_objects as go
 import streamlit as st
 from pydantic import ValidationError
 
-from components.charts import allocation_donut, class_allocation, matrix_heatmap
+from components.charts import allocation_donut, class_allocation, matrix_heatmap, show_chart
 from components.formatting import fmt_num, fmt_pct, polish_frame
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header
 from components.validation import polish_errors
-from components.theme import ASSET_CLASS_COLORS, GREY, NAVY, ORANGE, RED, TEAL, hex_to_rgba, style
+from components.theme import (ASSET_CLASS_COLORS, BLUE, GREEN, GREY, NAVY, NEUTRAL_MID, ORANGE, PINK, RED, SURFACE, TEAL, VIOLET,
+                              hex_to_rgba, style)
 from core import portfolio as pf
 from core.accounts import oki_qualifying_share
 from core.models import OptimizationMethod
@@ -294,7 +295,7 @@ def frontier_section() -> None:
     ids = add_points(cw, lambda i: f"Portfel losowy #{i + 1}")
     sharpe_cloud = (cr - rf) / cv
     fig.add_trace(go.Scatter(x=cv, y=cr, mode="markers", name="Portfele losowe (long-only)", customdata=ids,
-                             marker=dict(size=5, color=sharpe_cloud, colorscale=[[0, "#DDE3EA"], [1, TEAL]], opacity=0.55,
+                             marker=dict(size=5, color=sharpe_cloud, colorscale=[[0, NEUTRAL_MID], [1, TEAL]], opacity=0.55,
                                          colorbar=dict(title="Sharpe", thickness=10)),
                              hovertemplate="σ %{x:.2%}<br>E[R] %{y:.2%}<extra>Losowy</extra>"))
     ids = add_points(fr.weights, lambda i: f"Granica efektywna – punkt {i + 1}")
@@ -319,19 +320,19 @@ def frontier_section() -> None:
                                  textposition="top center", name=names[i], showlegend=False, customdata=idx, cliponaxis=False,
                                  marker=dict(size=10, symbol="diamond", color=ASSET_CLASS_COLORS.get(ctx.classes[a], GREY)),
                                  hovertemplate=f"{names[i]}<br>σ %{{x:.2%}}<br>E[R] %{{y:.2%}}<extra></extra>"))
-    sym = {"Twój portfel": ("star", NAVY, 20), "Minimum Variance": ("square", "#1D4E89", 12),
-           "Maximum Sharpe": ("triangle-up", "#7A5EA8", 14), "Risk Parity": ("hexagon", "#6FA37A", 13),
-           "Equal Weight": ("x", "#5B8DD6", 12)}
+    sym = {"Twój portfel": ("star", NAVY, 20), "Minimum Variance": ("square", BLUE, 12),
+           "Maximum Sharpe": ("triangle-up", VIOLET, 14), "Risk Parity": ("hexagon", GREEN, 13),
+           "Equal Weight": ("x", PINK, 12)}
     for label, ww in specials.items():
         idx = add_points([ww], lambda _: label)
         s_, c_, z_ = sym.get(label, ("circle", NAVY, 12))
         fig.add_trace(go.Scatter(x=[pf.portfolio_volatility(ww, mom.cov)], y=[pf.portfolio_return(ww, mom.mu)], mode="markers",
-                                 name=label, customdata=idx, marker=dict(size=z_, symbol=s_, color=c_, line=dict(width=1, color="white")),
+                                 name=label, customdata=idx, marker=dict(size=z_, symbol=s_, color=c_, line=dict(width=2, color=SURFACE)),
                                  hovertemplate=f"{label}<br>σ %{{x:.2%}}<br>E[R] %{{y:.2%}}<extra></extra>"))
     fig.update_xaxes(title="Zmienność roczna (σ)", tickformat=".0%")
     fig.update_yaxes(title="Oczekiwana stopa zwrotu (arytm., rocznie)", tickformat=".0%")
     style(fig, 520, hovermode="closest", dragmode="select")
-    event = st.plotly_chart(fig, key="frontier_chart", on_select="rerun", selection_mode=("points", "box", "lasso"),
+    event = show_chart(fig, key="frontier_chart", on_select="rerun", selection_mode=("points", "box", "lasso"),
                             config={"displaylogo": False})
     st.caption("Kliknij punkt (lub zaznacz obszar) – szczegóły wybranego portfela pojawią się poniżej. "
                "CML zakłada możliwość pożyczania i lokowania po stopie wolnej od ryzyka i jest rysowana tylko bez krótkiej sprzedaży.")
@@ -358,7 +359,7 @@ def frontier_section() -> None:
         bars = go.Figure(go.Bar(x=names, y=cw_, marker_color=[ASSET_CLASS_COLORS.get(ctx.classes[a], GREY) for a in assets],
                                 hovertemplate="%{x}: %{y:.1%}<extra></extra>"))
         bars.update_yaxes(tickformat=".0%", title="Waga")
-        st.plotly_chart(style(bars, 260, hovermode="closest"), key="sel_weights", config={"displaylogo": False})
+        show_chart(style(bars, 260, hovermode="closest"), key="sel_weights", config={"displaylogo": False})
         b1, b2 = st.columns(2)
         if b1.button("Szczegóły portfela", icon=":material/open_in_full:", key="sel_details"):
             portfolio_details(label, cw_)
@@ -377,7 +378,7 @@ with tab_struct:
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("**Struktura portfela**")
-        st.plotly_chart(allocation_donut(assets, w, ctx.classes), key="donut", config={"displaylogo": False})
+        show_chart(allocation_donut(assets, w, ctx.classes), key="donut", config={"displaylogo": False})
         ca = class_allocation(assets, w, ctx.classes)
         st.dataframe(pd.DataFrame({"Klasa aktywów": ca.index, "Udział": ca.values}), hide_index=True, width="stretch",
                      column_config={"Udział": st.column_config.ProgressColumn("Udział", min_value=0, max_value=1, format="percent")})
@@ -390,7 +391,7 @@ with tab_struct:
         fig.add_trace(go.Bar(x=names, y=rc / vol if vol > 0 else rc, name="Udział w ryzyku",
                              marker_color=[RED if x > y + 0.05 else TEAL for x, y in zip(rc / vol, w)]))
         fig.update_yaxes(tickformat=".0%")
-        st.plotly_chart(style(fig, 320, barmode="group", hovermode="x"), key="risk_contrib", config={"displaylogo": False})
+        show_chart(style(fig, 320, barmode="group", hovermode="x"), key="risk_contrib", config={"displaylogo": False})
         st.caption("Czerwony słupek: aktywo wnosi wyraźnie więcej ryzyka niż wynosi jego waga.")
     st.markdown("**Oczekiwana stopa zwrotu vs zmienność aktywów**")
     recent = ctx.est_returns.iloc[-24:]
@@ -418,9 +419,9 @@ with tab_corr:
     mode = st.segmented_control("Macierz", ["corr", "cov"], default="corr", required=True, key="ui_matrix_mode",
                                 format_func={"corr": "Korelacje", "cov": "Kowariancje (roczne)"}.get)
     if mode == "corr":
-        st.plotly_chart(matrix_heatmap(mom.corr, names, ".2f"), key="corr", config={"displaylogo": False})
+        show_chart(matrix_heatmap(mom.corr, names, ".2f"), key="corr", config={"displaylogo": False})
     else:
-        st.plotly_chart(matrix_heatmap(mom.cov, names, ".4f", diverging=False), key="cov", config={"displaylogo": False})
+        show_chart(matrix_heatmap(mom.cov, names, ".4f", diverging=False), key="cov", config={"displaylogo": False})
     eig = np.linalg.eigvalsh(mom.cov)
     st.caption(f"Kontrola PSD: najmniejsza wartość własna = {fmt_num(eig.min(), 6)} "
                f"({'macierz dodatnio półokreślona' if eig.min() >= -1e-12 else 'wymagana korekta'}). "
@@ -444,7 +445,7 @@ with tab_capm:
                                  hovertemplate="β %{x:.2f}<br>E[R] %{y:.2%}<extra>%{text}</extra>"))
         fig.update_xaxes(title="Beta względem portfela rynkowego")
         fig.update_yaxes(title="Średnia stopa zwrotu (rocznie)", tickformat=".0%")
-        st.plotly_chart(style(fig, 400, hovermode="closest"), key="sml", config={"displaylogo": False})
+        show_chart(style(fig, 400, hovermode="closest"), key="sml", config={"displaylogo": False})
         capm_df = pd.DataFrame({"Aktywo": names, "Beta": capm.betas, "E[R] historyczna": capm.expected,
                                 "E[R] wg CAPM": capm.sml, "Alfa Jensena": capm.alphas})
         st.dataframe(polish_frame(capm_df, pct=["E[R] historyczna", "E[R] wg CAPM", "Alfa Jensena"], num={"Beta": 2}),

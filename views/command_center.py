@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from components import illustrations as il
-from components.charts import accumulation_chart, allocation_donut, class_allocation
+from components.charts import accumulation_chart, allocation_donut, class_allocation, show_chart
 from components.formatting import fmt_age, fmt_money, fmt_num, fmt_pct, years_pl
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header
@@ -123,11 +123,11 @@ with left:
             fig.add_trace(go.Scatter(x=mc["ages"], y=pct[3], line=dict(width=0), showlegend=False, hoverinfo="skip"))
             fig.add_trace(go.Scatter(x=mc["ages"], y=pct[1], fill="tonexty", fillcolor=hex_to_rgba(ORANGE, 0.12), line=dict(width=0),
                                      name="MC: P25–P75", hoverinfo="skip"))
-        st.plotly_chart(fig, key="cc_path", config={"displaylogo": False})
+        show_chart(fig, key="cc_path", config={"displaylogo": False})
 with right:
     with st.container(border=True):
         st.markdown("**Struktura aktywów**")
-        st.plotly_chart(allocation_donut(ctx.assets, ctx.weights, ctx.classes, height=260), key="cc_donut",
+        show_chart(allocation_donut(ctx.assets, ctx.weights, ctx.classes, height=260), key="cc_donut",
                         config={"displaylogo": False})
         ca = class_allocation(ctx.assets, ctx.weights, ctx.classes)
         st.caption(" · ".join(f"{k}: {fmt_pct(v, 0)}" for k, v in ca.items()))

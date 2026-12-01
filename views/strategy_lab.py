@@ -7,10 +7,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from components.charts import heatmap, lines
+from components.charts import heatmap, lines, show_chart
 from components.formatting import nearest, fmt_money, fmt_num, fmt_pct, polish_frame
 from components.layout import context_guard, data_badge, page_header, stale_notice
-from components.theme import NAVY, RED, SERIES, hex_to_rgba, style
+from components.theme import GREY, NAVY, NEUTRAL_MID, RED, TEAL, hex_to_rgba, series_color, style
 from core.backtest import ESTIMATED, STRATEGY_LABELS
 from core.metrics import drawdown_series, monthly_return_table, rolling_sharpe, rolling_volatility
 from services import analytics, catalog, state
@@ -141,7 +141,7 @@ sel = st.dataframe(display, hide_index=True, width="stretch", on_select="rerun",
 picked = [table.iloc[i]["key"] for i in (sel.selection.rows if sel and sel.selection else [])] or list(results)
 st.caption("Zaznacz wiersze, aby zawęzić wykresy do wybranych strategii.")
 
-colors = {k: SERIES[i % len(SERIES)] for i, k in enumerate(results)}
+colors = {k: series_color(i) for i, k in enumerate(results)}
 t_eq, t_dd, t_roll, t_heat, t_w = st.tabs([":material/show_chart: Krzywa kapitału", ":material/water: Obsunięcia",
                                           ":material/timeline: Wskaźniki kroczące", ":material/calendar_month: Stopy miesięczne",
                                           ":material/stacked_line_chart: Wagi w czasie"])
@@ -159,10 +159,10 @@ with t_eq:
     else:
         b = ctx.md.returns[payload["benchmark"]].reindex(first.twr_returns.index)
         fig.add_trace(go.Scatter(x=b.index, y=100 * (1 + b).cumprod(), name=f"Benchmark: {catalog.short_name(payload['benchmark'])}",
-                                 line=dict(color="#8A94A6", dash="dash")))
+                                 line=dict(color=GREY, dash="dash")))
     fig.update_yaxes(title="Indeks (start = 100)" if view == "twr" else "PLN", tickformat=",.0f")
     fig.update_xaxes(tickformat="%m.%Y")
-    st.plotly_chart(style(fig, 440), key="bt_equity", config={"displaylogo": False})
+    show_chart(style(fig, 440), key="bt_equity", config={"displaylogo": False})
     st.caption("Indeks TWR pokazuje wyłącznie wynik inwestycyjny; wartość portfela zawiera również efekt wpłat.")
 with t_dd:
     fig = go.Figure()
@@ -172,37 +172,37 @@ with t_dd:
         fig.add_trace(go.Scatter(x=dd.index, y=dd, name=STRATEGY_LABELS[k], line=dict(color=colors[k], width=1.5),
                                  fill="tozeroy" if len(picked) == 1 else None, fillcolor=hex_to_rgba(RED, 0.15)))
     fig.update_yaxes(title="Obsunięcie od szczytu", tickformat=".0%")
-    st.plotly_chart(style(fig, 380), key="bt_dd", config={"displaylogo": False})
+    show_chart(style(fig, 380), key="bt_dd", config={"displaylogo": False})
 with t_roll:
     c1, c2 = st.columns(2)
     vol_df = pd.DataFrame({STRATEGY_LABELS[k]: rolling_volatility(results[k].twr_returns, 12) for k in picked}).dropna(how="all")
     sh_df = pd.DataFrame({STRATEGY_LABELS[k]: rolling_sharpe(results[k].twr_returns, s.market.risk_free_rate, 36) for k in picked}).dropna(how="all")
     with c1:
         st.markdown("**Zmienność krocząca (12 mies.)**")
-        st.plotly_chart(lines(vol_df, "Zmienność roczna", pct=True, colors=[colors[k] for k in picked]), key="bt_rvol",
+        show_chart(lines(vol_df, "Zmienność roczna", pct=True, colors=[colors[k] for k in picked]), key="bt_rvol",
                         config={"displaylogo": False})
     with c2:
         st.markdown("**Sharpe kroczący (36 mies.)**")
         if sh_df.empty:
             st.info("Za krótki okres testu dla okna 36 miesięcy.")
         else:
-            st.plotly_chart(lines(sh_df, "Sharpe Ratio", colors=[colors[k] for k in picked]), key="bt_rsh",
+            show_chart(lines(sh_df, "Sharpe Ratio", colors=[colors[k] for k in picked]), key="bt_rsh",
                             config={"displaylogo": False})
 with t_heat:
     k = st.selectbox("Strategia", picked, format_func=STRATEGY_LABELS.get, key="ui_bt_heat")
     mt = monthly_return_table(results[k].twr_returns)
     months = ["Sty", "Lut", "Mar", "Kwi", "Maj", "Cze", "Lip", "Sie", "Wrz", "Paź", "Lis", "Gru"]
-    st.plotly_chart(heatmap(mt.to_numpy(), months, [str(y) for y in mt.index], "Miesiąc", "Rok", fmt=".1%",
-                            height=max(300, 22 * len(mt)), colorscale=[[0, RED], [0.5, "#FFFFFF"], [1, "#0E9F9A"]], zmid=0)
+    show_chart(heatmap(mt.to_numpy(), months, [str(y) for y in mt.index], "Miesiąc", "Rok", fmt=".1%",
+                            height=max(300, 22 * len(mt)), colorscale=[[0, RED], [0.5, NEUTRAL_MID], [1, TEAL]], zmid=0)
                     .update_traces(zmin=None, zmax=None), key="bt_heat", config={"displaylogo": False})
 with t_w:
     k = st.selectbox("Strategia", picked, format_func=STRATEGY_LABELS.get, key="ui_bt_weights")
     wh = results[k].weights.rename(columns=catalog.short_name)
     fig = go.Figure()
     for i, c in enumerate(wh.columns):
-        fig.add_trace(go.Scatter(x=wh.index, y=wh[c], name=c, stackgroup="w", line=dict(width=0.5, color=SERIES[i % len(SERIES)])))
+        fig.add_trace(go.Scatter(x=wh.index, y=wh[c], name=c, stackgroup="w", line=dict(width=0.5, color=series_color(i))))
     fig.update_yaxes(tickformat=".0%", title="Waga docelowa")
-    st.plotly_chart(style(fig, 380), key="bt_w", config={"displaylogo": False})
+    show_chart(style(fig, 380), key="bt_w", config={"displaylogo": False})
     st.caption("Wagi docelowe ustalane na początku miesiąca wyłącznie na podstawie danych z poprzednich miesięcy.")
 
 export = pd.concat({STRATEGY_LABELS[k]: pd.DataFrame({"wartosc": r.values, "wplaty": r.invested, "stopa_twr": r.twr_returns,

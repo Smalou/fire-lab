@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
-from components.charts import wealth_by_account_chart
+from components.charts import wealth_by_account_chart, show_chart
 from components.formatting import fmt_age, fmt_money, fmt_pct, polish_frame
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header
@@ -354,7 +354,7 @@ elif short_years:
 
 with st.container(border=True):
     st.markdown("**Majątek po podatkach według kont** (ścieżka deterministyczna, ceny stałe)")
-    st.plotly_chart(wealth_by_account_chart(ages, bw, prof.fire_age, access), key="hh_stack", config={"displaylogo": False})
+    show_chart(wealth_by_account_chart(ages, bw, prof.fire_age, access), key="hh_stack", config={"displaylogo": False})
     gold_src = (f"złoto: {ctx.gold_source}, stopa geometryczna {fmt_pct(ctx.stats['gold_geometric_nominal'], 2)} nominalnie"
                 if ctx.gold is not None else
                 f"złoto: brak notowań – założenie ręczne {fmt_pct(hh.metals.manual_real_return, 2)} realnie")
