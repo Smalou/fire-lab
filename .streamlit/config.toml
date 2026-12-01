@@ -2,6 +2,7 @@
 headless = true
 runOnSave = false
 maxUploadSize = 20
+enableStaticServing = true  # self-hosted Inter font (static/fonts), works offline
 
 [browser]
 gatherUsageStats = false
@@ -10,35 +11,75 @@ gatherUsageStats = false
 toolbarMode = "minimal"
 showErrorDetails = "full"
 
+# Design tokens: keep in sync with components/theme.py (chart colours are validated
+# for colour-vision deficiency separately for the light and the dark surface).
 [theme]
 primaryColor = "#0E9F9A"
-font = "sans-serif"
+font = "Inter, sans-serif"
+headingFont = "Inter, sans-serif"
+codeFont = "monospace"
+baseFontSize = 15
+headingFontSizes = ["2.1rem", "1.55rem", "1.2rem", "1.05rem", "0.95rem", "0.85rem"]
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontSize = "1.9rem"
+metricValueFontWeight = 600
 baseRadius = "medium"
+buttonRadius = "medium"
 showWidgetBorder = true
-chartCategoricalColors = ["#0E9F9A", "#1D4E89", "#5B8DD6", "#7A5EA8", "#6FA37A", "#C9A227", "#9AA5B1"]
+showSidebarBorder = true
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/Inter-latin.woff2"
+weight = "300 800"
+unicodeRange = "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD"
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/Inter-latin-ext.woff2"
+weight = "300 800"
+unicodeRange = "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF"
 
 [theme.light]
 primaryColor = "#0E9F9A"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F3F6F9"
 textColor = "#0B2545"
+borderColor = "#DFE5EC"
+dataframeBorderColor = "#E6EBF1"
+dataframeHeaderBackgroundColor = "#F6F8FA"
+linkColor = "#0B7F7B"
 redColor = "#D64545"
-orangeColor = "#F28C28"
-blueColor = "#1D4E89"
+orangeColor = "#E07B1A"
+yellowColor = "#B8860B"
+blueColor = "#2F6FDB"
 greenColor = "#0E9F9A"
+violetColor = "#7B5CD6"
+grayColor = "#5C6B80"
+chartCategoricalColors = ["#0E9F9A", "#2F6FDB", "#D9A21B", "#7B5CD6", "#3E8E41", "#E0739F", "#A8632E"]
 
 [theme.light.sidebar]
-backgroundColor = "#F3F6F9"
+backgroundColor = "#F6F8FA"
+borderColor = "#DFE5EC"
 
 [theme.dark]
 primaryColor = "#2EC4B6"
-backgroundColor = "#0E1726"
-secondaryBackgroundColor = "#16233A"
+backgroundColor = "#0F1724"
+secondaryBackgroundColor = "#172234"
 textColor = "#E6EDF5"
+borderColor = "#26344A"
+dataframeBorderColor = "#22304A"
+dataframeHeaderBackgroundColor = "#152033"
+linkColor = "#5FD3C7"
 redColor = "#FF6B6B"
 orangeColor = "#FFA94D"
-blueColor = "#74A9F0"
+yellowColor = "#E0B040"
+blueColor = "#6FA0F2"
 greenColor = "#2EC4B6"
+violetColor = "#A894F4"
+grayColor = "#8A9BB4"
+chartCategoricalColors = ["#1BAFA3", "#4A86EC", "#C98F12", "#9C86F2", "#45A852", "#E5679C", "#C2733A"]
 
 [theme.dark.sidebar]
-backgroundColor = "#111C2E"
+backgroundColor = "#0C131F"
+borderColor = "#22304A"

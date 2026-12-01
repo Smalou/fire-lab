@@ -7,7 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from components.charts import cdf_chart, fan_chart, heatmap, histogram
+from components.charts import cdf_chart, fan_chart, heatmap, histogram, show_chart
 from components.formatting import fmt_age, fmt_money, fmt_num, fmt_pct, polish_frame
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header, stale_notice
@@ -142,7 +142,7 @@ with tabs[0]:
                     res["target"], s.profile.fire_age)
     if log_scale:
         fan.update_yaxes(type="log")
-    st.plotly_chart(fan, key="mc_fan", config={"displaylogo": False})
+    show_chart(fan, key="mc_fan", config={"displaylogo": False})
     if st.toggle("Pokaż przykładowe ścieżki", key="ui_mc_paths"):
         fig = go.Figure()
         for i, path in enumerate(res["sample_paths"]):
@@ -150,38 +150,38 @@ with tabs[0]:
                                      showlegend=False, hovertemplate="%{y:,.0f} zł"))
         fig.add_hline(y=res["target"], line=dict(color=ORANGE, dash="dash"))
         fig.update_yaxes(tickformat=",.0f", ticksuffix=" zł")
-        st.plotly_chart(style(fig, 360, hovermode="closest"), key="mc_paths", config={"displaylogo": False})
+        show_chart(style(fig, 360, hovermode="closest"), key="mc_paths", config={"displaylogo": False})
 
 with tabs[1]:
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("**Rozkład wieku osiągnięcia FIRE**")
         fa = res["fire_ages"]
-        st.plotly_chart(histogram(fa, "Wiek", ORANGE, nbins=40, money=False,
+        show_chart(histogram(fa, "Wiek", ORANGE, nbins=40, money=False,
                                   vlines={"Docelowy wiek": s.profile.fire_age}), key="mc_fire_age", config={"displaylogo": False})
         st.caption(f"{fmt_pct(np.mean(np.isnan(fa)), 1)} ścieżek nie osiąga celu do wieku {s.fire.max_work_age} lat.")
     with c2:
         st.markdown("**Rozkład majątku w docelowym wieku FIRE**")
-        st.plotly_chart(histogram(res["wealth_at_fire"], "Majątek realny", TEAL, vlines={"Cel FIRE": res["target"]}),
+        show_chart(histogram(res["wealth_at_fire"], "Majątek realny", TEAL, vlines={"Cel FIRE": res["target"]}),
                         key="mc_w_fire", config={"displaylogo": False})
     c1, c2 = st.columns(2)
     with c1:
         st.markdown("**Dystrybuanta majątku końcowego**")
-        st.plotly_chart(cdf_chart(res["terminal_wealth"], "Majątek realny na końcu horyzontu"), key="mc_cdf",
+        show_chart(cdf_chart(res["terminal_wealth"], "Majątek realny na końcu horyzontu"), key="mc_cdf",
                         config={"displaylogo": False})
         st.caption(f"P(wyczerpania kapitału) = {fmt_pct(1 - summ['p_not_depleted'], 1)}")
     with c2:
         st.markdown("**Rozkład wieku wyczerpania kapitału**")
         d = res["depletion_ages"]
         if np.isfinite(d).any():
-            st.plotly_chart(histogram(d, "Wiek wyczerpania", RED, nbins=30, money=False), key="mc_depl", config={"displaylogo": False})
+            show_chart(histogram(d, "Wiek wyczerpania", RED, nbins=30, money=False), key="mc_depl", config={"displaylogo": False})
         else:
             st.success("Na żadnej ścieżce kapitał się nie wyczerpał.")
     st.markdown(f"**Rozkład {var.horizon_years}-letniej stopy zwrotu portfela (bez przepływów)**")
     hr = res["horizon_returns"]
     fig = histogram(hr, f"Stopa zwrotu w {var.horizon_years} r.", NAVY, money=False, vlines={f"−VaR {fmt_pct(var.confidence, 1)}": -var.var})
     fig.update_xaxes(tickformat=".0%")
-    st.plotly_chart(fig, key="mc_hr", config={"displaylogo": False})
+    show_chart(fig, key="mc_hr", config={"displaylogo": False})
 
 with tabs[2]:
     ages = res["ages"]
@@ -229,7 +229,7 @@ def heatmap_section() -> None:
     if not fresh_h:
         st.warning("Mapa jest nieaktualna względem bieżących parametrów.")
     yl = [fmt_money(s.profile.retirement_monthly_expenses * m) + "/mies." for m in data["mults"]]
-    st.plotly_chart(heatmap(data[metric], [str(a) for a in data["ages"]], yl, "Wiek przejścia na FIRE", "Wydatki po FIRE"),
+    show_chart(heatmap(data[metric], [str(a) for a in data["ages"]], yl, "Wiek przejścia na FIRE", "Wydatki po FIRE"),
                     key="mc_heat", config={"displaylogo": False})
 
 
@@ -262,7 +262,7 @@ def sensitivity_section() -> None:
                          marker_color=TEAL, hovertemplate="%{x:.1%}<extra></extra>"))
     fig.add_vline(x=base, line=dict(color=NAVY, dash="dot"), annotation_text=f"Bazowo {fmt_pct(base, 1)}")
     fig.update_xaxes(tickformat=".0%", title="Prawdopodobieństwo")
-    st.plotly_chart(style(fig, 380, barmode="overlay", hovermode="closest"), key="mc_tornado", config={"displaylogo": False})
+    show_chart(style(fig, 380, barmode="overlay", hovermode="closest"), key="mc_tornado", config={"displaylogo": False})
 
 
 @st.fragment

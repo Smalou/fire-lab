@@ -8,9 +8,10 @@ import plotly.graph_objects as go
 import streamlit as st
 from pydantic import ValidationError
 
+from components.charts import show_chart
 from components.formatting import fmt_age, fmt_money, fmt_num, fmt_pct, polish_frame
 from components.layout import page_header
-from components.theme import NAVY, ORANGE, SERIES, TEAL, style
+from components.theme import NAVY, ORANGE, SERIES, TEAL, series_color, style
 from components.validation import polish_errors
 from core.fire import MODE_LABELS
 from core.models import FireMode, Scenario
@@ -216,11 +217,11 @@ t1, t2, t3 = st.tabs([":material/show_chart: Ścieżki kapitału", ":material/sh
 with t1:
     fig = go.Figure()
     for i, (k, tab) in enumerate(paths.items()):
-        fig.add_trace(go.Scatter(x=tab["age"], y=tab["wealth_real"], name=sc[k].name, line=dict(color=SERIES[i % len(SERIES)], width=2.5)))
-        fig.add_hline(y=tab["target_real"].iloc[0], line=dict(color=SERIES[i % len(SERIES)], dash="dot", width=1))
+        fig.add_trace(go.Scatter(x=tab["age"], y=tab["wealth_real"], name=sc[k].name, line=dict(color=series_color(i), width=2.5)))
+        fig.add_hline(y=tab["target_real"].iloc[0], line=dict(color=series_color(i), dash="dot", width=1))
     fig.update_xaxes(title="Wiek")
     fig.update_yaxes(title="Majątek realny (ścieżka deterministyczna)", tickformat=",.0f", ticksuffix=" zł")
-    st.plotly_chart(style(fig, 420), key="sc_paths", config={"displaylogo": False})
+    show_chart(style(fig, 420), key="sc_paths", config={"displaylogo": False})
     st.caption("Linie przerywane – cel FIRE danego scenariusza.")
 with t2:
     have = comp.dropna(subset=["P(sukcesu)"])
@@ -231,7 +232,7 @@ with t2:
         for j, col in enumerate(["P(FIRE w wieku docelowym)", "P(utrzymania kapitału)", "P(sukcesu)"]):
             fig.add_trace(go.Bar(x=have["Scenariusz"], y=have[col], name=col, marker_color=[ORANGE, TEAL, NAVY][j]))
         fig.update_yaxes(tickformat=".0%", range=[0, 1])
-        st.plotly_chart(style(fig, 380, barmode="group", hovermode="x"), key="sc_risk", config={"displaylogo": False})
+        show_chart(style(fig, 380, barmode="group", hovermode="x"), key="sc_risk", config={"displaylogo": False})
 with t3:
     have = comp.dropna(subset=["P(sukcesu)"])
     if have.empty:
@@ -243,5 +244,5 @@ with t3:
                                    hovertemplate="%{text}<br>Wiek FIRE: %{x:.1f}<br>P(sukcesu): %{y:.1%}<extra></extra>"))
         fig.update_xaxes(title="Mediana wieku osiągnięcia FIRE (Monte Carlo) – wcześniej = lepiej")
         fig.update_yaxes(title="P(sukcesu planu) – wyżej = bezpieczniej", tickformat=".0%")
-        st.plotly_chart(style(fig, 420, hovermode="closest"), key="sc_tradeoff", config={"displaylogo": False})
+        show_chart(style(fig, 420, hovermode="closest"), key="sc_tradeoff", config={"displaylogo": False})
         st.caption("Idealny scenariusz leży w lewym górnym rogu: wcześnie osiągnięta niezależność przy wysokim prawdopodobieństwie sukcesu.")

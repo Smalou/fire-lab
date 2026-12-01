@@ -16,6 +16,7 @@ def kpi(label: str, value: str, delta: str | None = None, help: str | None = Non
         delta_color=delta_color,
         help=help,
         border=True,
+        height="stretch",  # equal-height cards within a row
         chart_data=list(chart) if chart is not None else None,
         chart_type=chart_type,
         icon=icon,

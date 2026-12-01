@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
-from components.charts import accumulation_chart
+from components.charts import accumulation_chart, show_chart
 from components.formatting import nearest, fmt_age, fmt_money, fmt_pct, polish_frame, years_pl
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header
@@ -204,7 +204,7 @@ with st.container(border=True):
     head.markdown("**Ścieżka akumulacji i dekumulacji kapitału** (stała stopa geometryczna, bez losowości)")
     nominal = toggle_col.toggle("Wartości nominalne", key="ui_planner_nominal",
                                 help="Wartości realne są w dzisiejszych złotych. Nominalne = realne × (1 + inflacja)^t.")
-    st.plotly_chart(accumulation_chart(proj.table, target.capital, proj.fire_age, nominal, s.profile.fire_age),
+    show_chart(accumulation_chart(proj.table, target.capital, proj.fire_age, nominal, s.profile.fire_age),
                     key="planner_path", config={"displaylogo": False})
     st.caption(
         f"Założenia: nominalna oczekiwana stopa geometryczna portfela {fmt_pct(ctx.stats['geometric_nominal'], 2)}, "

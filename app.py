@@ -66,5 +66,8 @@ nav = st.navigation(pages, position="sidebar")
 
 from components.sidebar import render_sidebar  # noqa: E402  (after set_page_config)
 
+from components.styles import inject_css  # noqa: E402
+
+inject_css()
 render_sidebar()
 nav.run()

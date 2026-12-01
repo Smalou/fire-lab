@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from pydantic import ValidationError
 
-from components.charts import fan_chart, histogram
+from components.charts import fan_chart, histogram, show_chart
 from components.formatting import nearest, fmt_age, fmt_money, fmt_num, fmt_pct, polish_frame
 from components.kpi import kpi
 from components.layout import context_guard, data_badge, page_header, stale_notice
@@ -164,7 +164,7 @@ else:
             delta_color="off", help="Największy spadek realnych rocznych wydatków od wcześniejszego maksimum (mediana ścieżek).")
     t1, t2, t3 = st.tabs([":material/ssid_chart: Majątek", ":material/shopping_cart: Konsumpcja", ":material/hourglass_bottom: Wyczerpanie"])
     with t1:
-        st.plotly_chart(fan_chart(v["ages"], v["wealth_percentiles"], None, None), key="pf_fan", config={"displaylogo": False})
+        show_chart(fan_chart(v["ages"], v["wealth_percentiles"], None, None), key="pf_fan", config={"displaylogo": False})
     with t2:
         if v["consumption_median"] is not None:
             ages = v["ages"][:-1]
@@ -176,12 +176,12 @@ else:
                           annotation_text="Próg minimalny")
             fig.update_yaxes(title="Roczna konsumpcja realna", tickformat=",.0f", ticksuffix=" zł")
             fig.update_xaxes(title="Wiek")
-            st.plotly_chart(style(fig, 380), key="pf_cons", config={"displaylogo": False})
+            show_chart(style(fig, 380), key="pf_cons", config={"displaylogo": False})
             st.caption("Konsumpcja = wypłata netto z portfela + dodatkowe dochody (emerytura, praca).")
     with t3:
         d = v["depletion_ages"]
         if np.isfinite(d).any():
-            st.plotly_chart(histogram(d, "Wiek wyczerpania kapitału", RED, nbins=30, money=False), key="pf_depl",
+            show_chart(histogram(d, "Wiek wyczerpania kapitału", RED, nbins=30, money=False), key="pf_depl",
                             config={"displaylogo": False})
         else:
             st.success("Na żadnej ścieżce kapitał nie wyczerpał się przed końcem horyzontu.")
@@ -241,7 +241,7 @@ def sequence_experiment() -> None:
                      "Łączne wypłaty": fmt_money(path.total_withdrawn, compact=True)})
     fig.update_xaxes(title="Rok od przejścia na FIRE")
     fig.update_yaxes(title="Majątek realny", tickformat=",.0f", ticksuffix=" zł")
-    st.plotly_chart(style(fig, 400), key="sorr_chart", config={"displaylogo": False})
+    show_chart(style(fig, 400), key="sorr_chart", config={"displaylogo": False})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption("Wypłata na początku roku, potem stopa zwrotu roku. Bez wypłat majątek końcowy jest identyczny dla każdej kolejności.")
 
