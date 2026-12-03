@@ -42,7 +42,8 @@ datasets = db.list_datasets(u.id)
 c1, c2, c3 = st.columns(3)
 c1.metric("Zapisane scenariusze", len(stored))
 c2.metric("Zapisane pliki danych", len(datasets))
-c3.metric("Rozmiar bazy (cała aplikacja)", f"{db.path.stat().st_size / 1024:,.0f} KB".replace(",", " "))
+size = db.size_bytes()
+c3.metric("Rozmiar bazy (cała aplikacja)", f"{size / 1024:,.0f} KB".replace(",", " ") if size is not None else "–")
 
 if u.provider == "local":
     with st.form("rename_profile"):
@@ -99,7 +100,7 @@ if st.button("Usuń profil i wszystkie dane…", icon=":material/delete_forever:
 
 with st.expander("Gdzie są przechowywane dane?", icon=":material/database:"):
     st.markdown(
-        f"Baza SQLite: `{db.path}`.\n\n"
+        f"Baza danych: `{db.describe()}`.\n\n"
         "- **Scenariusze** zapisują się automatycznie po każdym zatwierdzeniu zmian (jako dokument JSON z wersją schematu).\n"
         "- **Ustawienia** profilu: aktywny scenariusz i aktywny plik danych.\n"
         "- **Wyniki analiz** (backtest, Monte Carlo) nie są zapisywane – liczą się ponownie z zapisanych ustawień.\n\n"

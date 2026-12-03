@@ -14,7 +14,6 @@ Layers
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import datetime
 from typing import Any, Callable
 
@@ -23,6 +22,7 @@ import streamlit as st
 from core.models import RESULT_DEPENDENCIES, Scenario
 from services import auth, persistence
 from services.auth import CurrentUser
+from services.sql import DB_ERRORS
 from services.scenarios import default_scenarios
 
 SCENARIOS = "scenarios"
@@ -58,7 +58,7 @@ def _persist(fn: Callable[[auth.Database, int], Any]) -> Any:
         return None
     try:
         return fn(auth.database(), u.id)
-    except sqlite3.Error as exc:
+    except DB_ERRORS as exc:
         log.exception("database write failed")
         st.toast(f"Nie udało się zapisać w bazie danych: {exc}", icon=":material/error:")
         return None
@@ -203,7 +203,7 @@ def wizard_seen() -> bool:
     if u.persisted:
         try:
             seen = bool(auth.database().get_setting(u.id, WIZARD_SEEN, False))
-        except sqlite3.Error:
+        except DB_ERRORS:
             seen = False
         ss[WIZARD_SEEN] = seen
         return seen

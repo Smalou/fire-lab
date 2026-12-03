@@ -8,4 +8,6 @@ plotly==7.2.0
 scikit-learn==1.9.1
 yfinance==1.8.0
 pydantic==2.13.5
+psycopg[binary]==3.3.9  # PostgreSQL (e.g. Neon) when DATABASE_URL is set; SQLite needs nothing
+psycopg-pool==3.3.3
 pytest==9.1.1

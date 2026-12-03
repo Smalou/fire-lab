@@ -20,7 +20,9 @@ if _st_version < MIN_STREAMLIT:
     st.stop()
 
 from components.theme import ICONS  # noqa: E402
-from services import state  # noqa: E402
+from services import auth, state  # noqa: E402
+
+auth.configure_database()  # DATABASE_URL from secrets -> PostgreSQL; otherwise local SQLite
 
 st.set_page_config(
     page_title="FIRE Lab – od akumulacji do niezależności finansowej",
@@ -57,6 +59,7 @@ pages = {
     ],
     "Wiedza": [
         st.Page("views/methodology.py", title="Metodologia", icon=ICONS["methodology"], url_path="metodologia"),
+        st.Page("views/under_the_hood.py", title="Pod maską", icon=ICONS["code"], url_path="pod-maska"),
     ],
     "Konto": [
         st.Page("views/profile.py", title="Profil i dane", icon=ICONS["profile"], url_path="profil"),

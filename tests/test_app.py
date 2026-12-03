@@ -7,7 +7,8 @@ from streamlit.testing.v1 import AppTest
 
 APP = str(Path(__file__).resolve().parents[1] / "app.py")
 PAGES = ["views/command_center.py", "views/planner.py", "views/household.py", "views/portfolio_builder.py", "views/strategy_lab.py",
-         "views/risk_lab.py", "views/post_fire.py", "views/scenarios.py", "views/methodology.py", "views/profile.py"]
+         "views/risk_lab.py", "views/post_fire.py", "views/scenarios.py", "views/methodology.py", "views/profile.py",
+         "views/under_the_hood.py"]
 DASHBOARD_PROBABILITIES = ("Powodzenie planu", "Cel w docelowym wieku", "Pokrycie wydatków", "Utrzymanie kapitału")
 
 

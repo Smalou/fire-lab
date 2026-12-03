@@ -51,8 +51,8 @@ class FakeYahoo:
 
 
 @pytest.fixture
-def store(tmp_path):
-    return PriceStore(tmp_path / "prices.db")
+def store(db_target):
+    return PriceStore(db_target)
 
 
 def _stored_equals_fresh(store, yahoo, tickers):
