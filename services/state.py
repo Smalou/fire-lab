@@ -13,6 +13,8 @@ Layers
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from datetime import datetime
 from typing import Any, Callable
@@ -107,7 +109,7 @@ def activate_dataset(ds, remember: bool = True) -> None:
 
     prices = parse_price_csv(ds.content)
     classes = {c: ds.meta.get("classes", {}).get(c, "global_equity") for c in prices.columns}
-    st.session_state["csv_dataset"] = {"name": ds.name, "prices": prices, "classes": classes, "db_id": ds.id}
+    st.session_state["csv_dataset"] = {"name": ds.name, "digest": hashlib.sha256(ds.content).hexdigest(), "prices": prices, "classes": classes, "db_id": ds.id}
     if remember:
         _persist(lambda db, uid: db.set_setting(uid, "active_dataset_id", ds.id))
 
@@ -169,7 +171,10 @@ def delete(scenario_id: str) -> bool:
 def fingerprint(s: Scenario, kind: str) -> str:
     fp = s.fingerprint(*RESULT_DEPENDENCIES[kind])
     if s.market.data_source == "csv" and st.session_state.get("csv_dataset"):
-        fp += "|" + st.session_state["csv_dataset"]["name"]
+        ds = st.session_state["csv_dataset"]
+        fp += "|" + ds["name"] + "|" + ds.get("digest", "") + "|" + json.dumps(ds["classes"], sort_keys=True)
+    if s.market.data_source == "yfinance":
+        fp += "|" + str(st.session_state.get("data_refreshed_at", ""))
     return fp
 
 

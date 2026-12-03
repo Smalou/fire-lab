@@ -186,12 +186,12 @@ def first_run_banner() -> None:
     if not state.wizard_seen():
         welcome_dialog()
     with st.container(border=True):
-        c1, c2 = st.columns([4, 1], vertical_alignment="center")
-        c1.markdown(":material/auto_fix_high: **Nie wiesz, od czego zacząć?** Kreator przeprowadzi Cię przez wszystkie ustawienia "
-                    "krok po kroku – bez finansowego żargonu.")
+        c1, c2 = st.columns([3, 2], vertical_alignment="center")
+        c1.markdown("**Twój plan jest w trakcie przygotowania.** Wróć do ostatniego kroku." if w else
+                    "**Ułóż własny plan.** Podaj wiek, oszczędności i miesięczny budżet.")
         with c2:
             if w:
                 st.page_link(PAGE, label="Kontynuuj kreator", icon=":material/arrow_forward:")
-            elif st.button("Uruchom kreator", type="primary", icon=":material/arrow_forward:", icon_position="right",
+            elif st.button("Rozpocznij mój plan", type="primary", icon=":material/arrow_forward:", icon_position="right",
                            key="ui_open_wizard", width="stretch"):
                 welcome_dialog()

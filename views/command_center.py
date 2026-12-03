@@ -46,7 +46,7 @@ with r1[0]:
         help="Po odliczeniu podatków należnych przy wypłacie; obejmuje IKE, IKZE, PPK, PPE, OKI i kruszce." if s.household.enabled else None)
 with r1[1]:
     kpi("Wymagany kapitał FIRE", fmt_money(target.capital, compact=True), icon=":material/flag:",
-        help=f"{MODE_LABELS[s.fire.mode]} · {target.explanation}", delta=f"SWR {fmt_pct(s.fire.swr, 2)}", delta_color="off")
+        help=f"{MODE_LABELS[s.fire.mode]} · {target.explanation}", delta=f"stopa wypłat {fmt_pct(s.fire.swr, 2)}", delta_color="off")
 with r1[2]:
     kpi("Stopień realizacji celu", fmt_pct(min(progress, 9.99), 1), chart=acc_part["wealth_real"].tolist(),
         help="Obecny kapitał / wymagany kapitał. Miniwykres: deterministyczna ścieżka do wieku FIRE.")
@@ -54,6 +54,25 @@ with r1[3]:
     kpi("Prognozowany wiek FIRE", fmt_age(proj.fire_age) if proj.fire_age else "poza horyzontem",
         delta=f"cel: {s.profile.fire_age} lat", delta_color="off",
         help="Ścieżka deterministyczna ze stopą geometryczną (mediana), po inflacji i kosztach.")
+st.subheader("Czy plan się powiedzie?", anchor=False)
+if mc is None or not mc_fresh:
+    with st.container(border=True, horizontal=True, vertical_alignment="center"):
+        st.write("Plan lub dane zmieniły się od ostatniego obliczenia." if mc is not None else
+                 "Sprawdź, w ilu symulacjach osiągasz cel i wystarcza Ci pieniędzy na wypłaty.")
+        if st.button("Przelicz szanse planu" if mc is not None else "Oblicz szanse planu", type="primary", icon=ICONS["run"],
+                     help=f"Monte Carlo wg ustawień scenariusza: {fmt_num(s.simulation.n_paths)} ścieżek, ziarno {s.simulation.seed}."):
+            bar = st.progress(0.0, text="Start")
+            res = analytics.run_monte_carlo(ctx, lambda f, t: bar.progress(min(f, 1.0), text=t))
+            state.store_result(s, "montecarlo", res)
+            st.toast("Obliczono prawdopodobieństwa.", icon=":material/check_circle:")
+            st.rerun()
+        st.page_link("views/risk_lab.py", label="Ustawienia symulacji", icon=ICONS["risk"])
+else:
+    successful = round(mc["n_paths"] * mc["summary"]["p_success"])
+    st.write(f"W {fmt_num(successful)} z {fmt_num(mc['n_paths'])} symulacji udało się zgromadzić wymagany kapitał, "
+             f"pokryć minimalne wydatki w każdym miesiącu wypłat i zachować środki do wieku {s.profile.life_horizon_age} lat.")
+    st.page_link("views/planner.py", label="Zmień budżet lub wiek przejścia na FIRE", icon=ICONS["planner"])
+
 probabilities = (
     ("Powodzenie planu", "p_success",
      "Osiągnięcie wymaganego kapitału do rozpoczęcia wypłat, pokrycie minimalnych wydatków i zachowanie kapitału do końca planu."),
@@ -71,20 +90,21 @@ for col, (label, metric, description) in zip(st.columns(4), probabilities):
             delta=None if summary is not None else ("nieaktualne" if mc is not None else "nie obliczono"),
             delta_color="off", help=description)
 
-r3 = st.columns(4)
-with r3[0]:
-    kpi("Oczekiwana stopa zwrotu", fmt_pct(ctx.stats["expected_arithmetic"], 2),
-        delta=f"geometryczna {fmt_pct(ctx.stats['geometric_nominal'], 2)}", delta_color="off",
-        help="Nominalnie, w walucie bazowej; średnia arytmetyczna z okresu estymacji.")
-with r3[1]:
-    kpi("Zmienność portfela", fmt_pct(ctx.stats["volatility"], 2), chart_type="bar",
-        chart=list(np.round(ctx.stats["hist_monthly"][-24:] * 100, 2)), help="Roczne odchylenie standardowe. Miniwykres: ostatnie 24 stopy miesięczne (%).")
-with r3[2]:
-    kpi("Realna stopa netto", fmt_pct(ctx.stats["geometric_real_net"], 2), help="Geometryczna, po inflacji i kosztach portfela.")
-with r3[3]:
-    kpi("Lata do FIRE", years_pl(round(years_to, 1)) if years_to is not None else "—",
-        delta=(f"{fmt_num(proj.fire_age - s.profile.fire_age, 1)} r. względem celu" if proj.fire_age else None),
-        delta_color="inverse")
+with st.expander("Założenia i wskaźniki portfela"):
+    r3 = st.columns(4)
+    with r3[0]:
+        kpi("Oczekiwana stopa zwrotu", fmt_pct(ctx.stats["expected_arithmetic"], 2),
+            delta=f"geometryczna {fmt_pct(ctx.stats['geometric_nominal'], 2)}", delta_color="off",
+            help="Nominalnie, w walucie bazowej; średnia arytmetyczna z okresu estymacji.")
+    with r3[1]:
+        kpi("Zmienność portfela", fmt_pct(ctx.stats["volatility"], 2), chart_type="bar",
+            chart=list(np.round(ctx.stats["hist_monthly"][-24:] * 100, 2)), help="Roczne odchylenie standardowe. Miniwykres: ostatnie 24 stopy miesięczne (%).")
+    with r3[2]:
+        kpi("Realna stopa netto", fmt_pct(ctx.stats["geometric_real_net"], 2), help="Geometryczna, po inflacji i kosztach portfela.")
+    with r3[3]:
+        kpi("Lata do FIRE", years_pl(round(years_to, 1)) if years_to is not None else "—",
+            delta=(f"{fmt_num(proj.fire_age - s.profile.fire_age, 1)} r. względem celu" if proj.fire_age else None),
+            delta_color="inverse")
 
 # ------------------------------------------------------------------ FIRE idea, drawn for this plan
 with st.container(border=True):
@@ -100,18 +120,6 @@ with st.container(border=True):
                           savings_rate=(s.profile.monthly_contribution / income) if income > 0 else None,
                           real_return=min(max(float(ctx.stats["geometric_real_net"]), 0.0), 0.10), selected=s.fire.mode,
                           with_journey=False, barista_income=s.fire.barista_monthly_income)
-
-if mc is None or not mc_fresh:
-    with st.container(border=True, horizontal=True, vertical_alignment="center"):
-        st.markdown(":material/casino: **Prawdopodobieństwa nie zostały jeszcze obliczone dla bieżących parametrów.**")
-        if st.button("Oblicz teraz", type="primary", icon=ICONS["run"],
-                     help=f"Monte Carlo wg ustawień scenariusza: {fmt_num(s.simulation.n_paths)} ścieżek, ziarno {s.simulation.seed}."):
-            bar = st.progress(0.0, text="Start")
-            res = analytics.run_monte_carlo(ctx, lambda f, t: bar.progress(min(f, 1.0), text=t))
-            state.store_result(s, "montecarlo", res)
-            st.toast("Obliczono prawdopodobieństwa.", icon=":material/check_circle:")
-            st.rerun()
-        st.page_link("views/risk_lab.py", label="Ustawienia symulacji", icon=ICONS["risk"])
 
 # ------------------------------------------------------------------ charts
 left, right = st.columns([3, 2])
