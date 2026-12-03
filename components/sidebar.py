@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 
 import pandas as pd
@@ -120,7 +121,8 @@ def _csv_import() -> None:
         )
         if st.button("Wczytaj dane z pliku", icon=ICONS["upload"]):
             classes = dict(zip(edited["Kolumna"], edited["Klasa aktywów"]))
-            st.session_state["csv_dataset"] = {"name": up.name, "prices": prices, "classes": classes}
+            st.session_state["csv_dataset"] = {"name": up.name, "prices": prices, "classes": classes,
+                                               "digest": hashlib.sha256(up.getvalue()).hexdigest()}
             ds_id = state.store_dataset(up.name, up.getvalue(), classes)
             if ds_id is not None:
                 st.session_state["csv_dataset"]["db_id"] = ds_id
