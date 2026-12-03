@@ -140,7 +140,15 @@ korelacje i krótkookresową autokorelację, ale nie tworzy scenariuszy spoza hi
 **Reprodukowalność.** Generator `numpy.random.default_rng(seed)`; ścieżki generowane w stałych paczkach.
 
 **Cykl życia.** Każda ścieżka przechodzi przez akumulację (wpłaty indeksowane realnie, ograniczone nadwyżką dochodu),
-przejście na FIRE (w docelowym wieku lub po osiągnięciu celu) i dekumulację zgodną z wybraną strategią wypłat.
+rozpoczęcie wypłat (w docelowym wieku, po osiągnięciu celu lub w maksymalnym wieku pracy) i dekumulację zgodną
+z wybraną strategią wypłat. Sukces całego planu wymaga osiągnięcia celu kapitałowego do rozpoczęcia wypłat,
+pokrycia minimalnych wydatków w każdym miesiącu wypłat i utrzymania kapitału do końca horyzontu.
+
+**Porównanie portfeli w obu fazach.** Porównywarka używa aktywów i założeń aktywnego scenariusza. Zmienia wyłącznie
+wagi aktywów, a portfele korzystają z tych samych losowań stóp zwrotu poszczególnych aktywów. W akumulacji porównujemy
+dojście do wspólnego celu kapitałowego do maksymalnego wieku pracy. Wypłaty zaczynają się w wieku docelowym
+od wspólnego kapitału równego celowi. Dla każdej alokacji stosujemy tę samą metodę wypłat, opartą na wymaganych
+wydatkach w cenach dzisiejszych, oraz ten sam przedział wieku.
 """)
     st.latex(r"\mathbf{x}_t\sim\mathcal N(\boldsymbol\mu,\boldsymbol\Sigma),\quad \mathbf{x}_t = \boldsymbol\mu + \sqrt{\tfrac{\nu-2}{\nu}}\,\frac{\mathbf{L}\mathbf{z}_t}{\sqrt{\chi^2_\nu/\nu}}\ \ (t\text{-Student})")
     st.markdown("**VaR i Expected Shortfall** – definiowane na rozkładzie skumulowanej stopy zwrotu portfela w horyzoncie H "

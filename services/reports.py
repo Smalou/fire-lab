@@ -93,6 +93,8 @@ def build_markdown(s: Scenario, ctx, proj, mc: dict | None, mc_fresh: bool, bt: 
             f"- VaR {fmt_pct(mc['var'].confidence, 1)} ({mc['var'].horizon_years} r.): {fmt_pct(mc['var'].var, 1)}; "
             f"ES: {fmt_pct(mc['var'].es, 1)}",
             f"- Mediana majątku końcowego (realnie): {fmt_money(sm['median_terminal_wealth'])}",
+            "",
+            "Sukces wymaga osiągnięcia celu kapitałowego do rozpoczęcia wypłat, pokrycia minimalnych wydatków i utrzymania kapitału do końca planu.",
         ]
     lines += ["", "## Backtest", ""]
     if bt is None:

@@ -75,7 +75,7 @@ Gdy historia danych jest za krótka, aplikacja to zgłasza, proponuje krótszy o
 5. **Laboratorium strategii:** backtest walk-forward 8 strategii z wpłatami, kosztami i rebalancingiem. Liczy TWR, XIRR, CAGR, Sharpe, Sortino, maks. obsunięcie, betę, alfę, tracking error i IR.
 6. **Laboratorium ryzyka:** Monte Carlo całego cyklu (100–10 000 ścieżek), model parametryczny (normalny lub t-Studenta, opcjonalnie Ledoit–Wolf) albo block bootstrap, VaR/ES, wykres wachlarzowy, rozkłady, mapa sukcesu, wrażliwość i scenariusze kryzysowe.
 7. **Życie po FIRE:** strategie wypłat (stała realna z regułą 4% jako przypadkiem szczególnym, stały %, Guardrails, tylko dochód), podatek, dochody i eksperyment z ryzykiem sekwencji stóp zwrotu.
-8. **Porównywarka scenariuszy:** tworzenie, klonowanie i usuwanie scenariuszy, import i eksport JSON, porównanie wyników.
+8. **Porównywarka scenariuszy:** tworzenie, klonowanie i usuwanie scenariuszy, import i eksport JSON, porównanie wyników. Zakładka **Portfele w obu fazach** zestawia portfel aktywnego scenariusza, portfel minimalnej zmienności i portfel maksymalnego Sharpe’a przy wspólnych założeniach planu i tych samych symulowanych zmianach cen aktywów. W fazie wypłat każdy wariant startuje z tym samym kapitałem w wieku docelowym.
 9. **Metodologia:** wzory (`st.latex`), założenia i literatura.
 10. **Profil i dane:** konto (Google lub profil lokalny), zapisane pliki, eksport i usunięcie danych.
 
@@ -111,7 +111,7 @@ Szczegółowe decyzje projektowe i metodologiczne są opisane w [PLAN.md](PLAN.m
 - Średnia arytmetyczna (optymalizacja) jest oddzielona od geometrycznej (projekcja deterministyczna, mediana).
 - Kolejność zdarzeń w miesiącu: decyzja o FIRE, przepływy na początku miesiąca, stopa zwrotu, opłata za zarządzanie.
 - Backtest wyznacza wagi tylko na danych sprzed dnia decyzji (`data.iloc[:t]`). Jest test na brak look-ahead.
-- Sukces planu nie oznacza tylko dodatniego kapitału. Wymaga osiągnięcia FIRE, niewyczerpania kapitału i pokrycia co najmniej minimalnego poziomu wydatków w każdym miesiącu.
+- Sukces planu wymaga osiągnięcia celu kapitałowego do rozpoczęcia wypłat, pokrycia co najmniej minimalnego poziomu wydatków w każdym miesiącu wypłat i utrzymania kapitału do końca horyzontu.
 - Wyniki są powtarzalne dzięki ziarnu losowemu. Wyniki obliczone dla starszych parametrów są oznaczane jako nieaktualne na podstawie odcisków parametrów scenariusza.
 
 ## Ograniczenia

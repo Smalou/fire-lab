@@ -186,6 +186,22 @@ def test_decumulation_start_has_requested_after_tax_value():
     assert plan.accounts.access_month[0] == 10 * 12  # IKE opens at 60, FIRE at 50
 
 
+def test_decumulation_can_start_with_custom_capital_without_prior_savings():
+    s = scenario(capital=0)
+    plan = decumulation_plan(s, 432_100, 0)
+    assert plan.initial_capital == plan.accounts.main_basis == 432_100
+
+
+def test_decumulation_account_snapshot_does_not_depend_on_withdrawal_rule():
+    s = scenario(capital=200_000, accounts=[WrapperAccount(kind="ike", balance=100_000)])
+    income_only = s.model_copy(update={"withdrawal": WithdrawalSettings(strategy="income_only")})
+    plan = decumulation_plan(s, 432_100, 0)
+    income_plan = decumulation_plan(income_only, 432_100, 0)
+
+    assert income_plan.initial_capital == plan.initial_capital
+    np.testing.assert_array_equal(income_plan.accounts.initial, plan.accounts.initial)
+
+
 def test_disabled_household_matches_single_portfolio():
     s = scenario(capital=100_000, accounts=[WrapperAccount(kind="ike", balance=1e6)])
     s_off = s.model_copy(update={"household": HouseholdSettings(enabled=False)})

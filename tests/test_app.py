@@ -9,6 +9,7 @@ APP = str(Path(__file__).resolve().parents[1] / "app.py")
 PAGES = ["views/command_center.py", "views/planner.py", "views/household.py", "views/portfolio_builder.py", "views/strategy_lab.py",
          "views/risk_lab.py", "views/post_fire.py", "views/scenarios.py", "views/methodology.py", "views/profile.py",
          "views/under_the_hood.py"]
+DASHBOARD_PROBABILITIES = ("Powodzenie planu", "Cel w docelowym wieku", "Pokrycie wydatków", "Utrzymanie kapitału")
 
 
 def _click(at: AppTest, label: str) -> AppTest:
@@ -22,6 +23,11 @@ def _click(at: AppTest, label: str) -> AppTest:
 def _ok(at: AppTest) -> None:
     assert not at.exception, [e.message for e in at.exception]
     assert not at.error, [e.value for e in at.error]
+
+
+def _dashboard_probabilities(at: AppTest) -> list[str]:
+    values = {m.label: m.value for m in at.metric}
+    return [values[label] for label in DASHBOARD_PROBABILITIES]
 
 
 @pytest.fixture(scope="module")
@@ -45,8 +51,7 @@ def test_polish_navigation_titles(app):
 
 def test_probabilities_hidden_until_computed(app):
     app.switch_page("views/command_center.py").run()
-    probs = {m.label: m.value for m in app.metric if m.label.startswith("P(")}
-    assert all(v == "—" for v in probs.values())
+    assert _dashboard_probabilities(app) == ["—"] * 4
 
 
 def test_full_workflow(app):
@@ -63,8 +68,7 @@ def test_full_workflow(app):
     _ok(_click(app, "Zapisz i porównaj strategie"))
     app.switch_page("views/command_center.py").run()
     _ok(app)
-    probs = {m.label: m.value for m in app.metric if m.label.startswith("P(")}
-    assert all(v != "—" for v in probs.values())
+    assert all(v.endswith("%") for v in _dashboard_probabilities(app))
 
 
 def test_portfolio_change_marks_results_stale(app):
@@ -73,8 +77,7 @@ def test_portfolio_change_marks_results_stale(app):
     seg.set_value("min_variance")
     _ok(_click(app, "Wyznacz i zatwierdź portfel"))
     app.switch_page("views/command_center.py").run()
-    probs = {m.label: m.value for m in app.metric if m.label.startswith("P(")}
-    assert all(v == "—" for v in probs.values()), "wyniki MC powinny być nieaktualne po zmianie portfela"
+    assert _dashboard_probabilities(app) == ["—"] * 4, "wyniki MC powinny być nieaktualne po zmianie portfela"
     app.switch_page("views/risk_lab.py").run()
     assert any("nieaktualne" in w.value for w in app.warning)
 
@@ -94,6 +97,37 @@ def test_scenario_clone_and_export(app):
     n = len(app.session_state["scenarios"])
     _ok(_click(app, "Klonuj"))
     assert len(app.session_state["scenarios"]) == n + 1
+
+
+def test_custom_capital_is_used_on_first_decumulation_run():
+    from services import state
+
+    at = AppTest.from_file(APP, default_timeout=300).run().switch_page("views/post_fire.py").run()
+    sid = at.session_state[state.ACTIVE]
+    key = f"ui_pf_custom_cap_{sid}"
+    assert at.number_input(key=key).disabled
+    at.radio(key="ui_cap_mode").set_value("custom").run()
+    assert not at.number_input(key=key).disabled
+    at.number_input(key=key).set_value(432_100.0)
+    _ok(_click(at, "Zapisz i porównaj strategie"))
+
+    assert at.session_state[state.RESULTS][(sid, "decumulation")]["data"]["start_capital"] == 432_100.0
+
+
+def test_compare_portfolios_in_both_phases():
+    from services import state
+
+    at = AppTest.from_file(APP, default_timeout=300).run().switch_page("views/scenarios.py").run()
+    sid = at.session_state[state.ACTIVE]
+    fingerprint = at.session_state[state.SCENARIOS][sid].fingerprint("portfolio", "profile", "withdrawal")
+    at.multiselect(key="ui_sc_compare").set_value([]).run()
+    _ok(_click(at, "Porównaj portfele przed FIRE i po FIRE"))
+
+    result = at.session_state[state.RESULTS][(sid, "portfolio_phases")]["data"]
+    assert len(result["rows"]) == 3 and not result["errors"]
+    assert at.session_state[state.SCENARIOS][sid].fingerprint("portfolio", "profile", "withdrawal") == fingerprint
+    table = next(df.value for df in at.dataframe if "Pokrycie wydatków po FIRE" in df.value)
+    assert len(table) == 3 and table["Pokrycie wydatków po FIRE"].between(0, 1).all()
 
 
 def test_household_scenario_end_to_end():

@@ -17,6 +17,7 @@ from components.theme import ICONS
 from core.bonds import describe
 from core.models import FireMode, PortfolioConfig, Scenario
 from services import analytics, catalog, state
+from services.scenarios import to_json
 from services import wizard as wz
 
 state.init()
@@ -552,6 +553,8 @@ def step_summary() -> None:
 
     with st.container(border=True):
         ui.bind(st.text_input, "Nazwa planu", d, "name", max_chars=80)
+        if not state.user().persisted:
+            st.caption("Jako gość zapiszesz plan w bieżącej sesji. Po obliczeniach możesz pobrać go jako plik JSON.")
         target_opts = ["replace", "new"] if d.start_from == "active" and d.base_id in state.scenarios() else ["new"]
         base_name = state.scenarios()[d.base_id].name if "replace" in target_opts else ""
         target = st.radio("Gdzie zapisać?", target_opts, horizontal=True, key="ui_wz_target",
@@ -600,13 +603,14 @@ def save_plan(target: str, run_mc: bool) -> None:
             state.store_result(s, "montecarlo", mc)
             result["p_success"] = mc["summary"]["p_success"]
             result["p_fire"] = mc["summary"]["p_fire_by_target_age"]
-        status.update(label="Gotowe! Twój plan jest zapisany", state="complete", expanded=False)
+        status.update(label="Plan gotowy", state="complete", expanded=False)
     w["result"] = result
     d.start_from, d.base_id = "active", s.id  # further edits can overwrite the saved plan
     st.session_state.pop("ui_wz_target", None)
     state.mark_wizard_seen()
     st.balloons()
-    st.toast(f"Zapisano plan „{s.name}”.", icon=":material/celebration:")
+    toast = f"Zapisano plan „{s.name}”." if state.user().persisted else f"Zapisano plan „{s.name}” w tej sesji."
+    st.toast(toast, icon=":material/celebration:")
     st.rerun()
 
 
@@ -620,6 +624,10 @@ def result_view() -> None:
             ui.welcome_dialog()
         return
     st.subheader(f":material/celebration: Plan „{s.name}” jest gotowy", anchor=False)
+    if not state.user().persisted:
+        st.info("Plan jest zapisany w tej sesji. Pobierz go przed odświeżeniem strony, zamknięciem karty lub zalogowaniem się.")
+        st.download_button("Pobierz plan (JSON)", to_json([s]).encode("utf-8"), "fire_lab_moj_plan.json",
+                           "application/json", icon=ICONS["download"])
     st.caption("Liczby poniżej policzono na danych rynkowych wybranego źródła (w trybie demo – syntetycznych).")
     if "capital" in r:
         c1, c2, c3 = st.columns(3)
@@ -629,7 +637,8 @@ def result_view() -> None:
                   delta=f"cel: {s.profile.fire_age} lat", delta_color="off", delta_arrow="off")
         if "p_success" in r:
             c3.metric("Szansa powodzenia planu", fmt_pct(r["p_success"], 0), border=True,
-                      help="Odsetek symulowanych przyszłości rynku, w których osiągasz cel i pieniądze wystarczają do końca planu.")
+                      help="Odsetek ścieżek, na których osiągasz wymagany kapitał do rozpoczęcia wypłat, "
+                           "kapitał się nie wyczerpuje i w każdym miesiącu pokrywasz co najmniej minimalne wydatki.")
         else:
             c3.metric("Szansa powodzenia planu", "—", border=True, delta="nie liczono", delta_color="off", delta_arrow="off")
     p_ok = r.get("p_success")

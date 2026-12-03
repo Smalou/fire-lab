@@ -16,6 +16,11 @@ def fresh_db(tmp_path, monkeypatch):
     return tmp_path / "app.db"
 
 
+@pytest.fixture
+def local_mode(monkeypatch):
+    monkeypatch.setattr("services.auth.google_configured", lambda: False)
+
+
 def _new_session(page: str = "views/scenarios.py") -> AppTest:
     at = AppTest.from_file(APP, default_timeout=300).run()
     at.switch_page(page).run()
@@ -31,7 +36,7 @@ def _names(at: AppTest) -> list[str]:
     return [s.name for s in at.session_state["scenarios"].values()]
 
 
-def test_scenarios_persist_across_sessions(fresh_db):
+def test_scenarios_persist_across_sessions(fresh_db, local_mode):
     at = _new_session()
     assert _names(at) == DEFAULT_NAMES
     next(b for b in at.button if b.label == "Klonuj").click()
@@ -48,7 +53,7 @@ def test_scenarios_persist_across_sessions(fresh_db):
     assert fresh_db.exists()
 
 
-def test_local_profiles_are_isolated(fresh_db):
+def test_local_profiles_are_isolated(fresh_db, local_mode):
     from services.auth import _database
 
     db = _database(str(fresh_db))

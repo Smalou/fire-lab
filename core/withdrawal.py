@@ -48,11 +48,14 @@ def decumulation_plan(s: Scenario, start_capital: float, expected_real_net_retur
         r_m = (1 + ((1 + expected_real_net_return) / (1 - fee) - 1)) ** (1 / 12) - 1
         g_ann = gold_real_annual if gold_real_annual is not None else s.household.metals.manual_real_return
         g_m = (1 + g_ann) ** (1 / 12) - 1
-        cap = run_lifecycle(np.full((1, full.n_months), r_m), replace(full, retirement_rule=RetirementRule.FIXED_AGE), s.withdrawal, None,
+        # Capture wealth before the first withdrawal. Any payout rule gives the same snapshot.
+        capture_rule = s.withdrawal.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL})
+        cap = run_lifecycle(np.full((1, full.n_months), r_m), replace(full, retirement_rule=RetirementRule.FIXED_AGE), capture_rule, None,
                             np.full((1, full.n_months), g_m), capture_month=offset).captured
         ap = full.accounts
-        scale = start_capital / cap["net"][0] if cap["net"][0] > 0 else 0.0
-        initial = float(cap["v"][0] * scale)
+        net = cap["net"][0]
+        scale = start_capital / net if net > 0 else 0.0
+        initial = float(cap["v"][0] * scale) if net > 0 else start_capital
         accounts = replace(
             ap,
             initial=cap["x"][0] * scale if ap.n else ap.initial,
@@ -64,7 +67,7 @@ def decumulation_plan(s: Scenario, start_capital: float, expected_real_net_retur
             own_contributions=np.zeros((ap.n, n)),
             ikze_refund=np.zeros(n),
             access_month=np.maximum(ap.access_month - offset, 0),
-            main_basis=float(cap["basis_v"][0] * scale),
+            main_basis=float(cap["basis_v"][0] * scale) if net > 0 else start_capital,
             main_extra=np.zeros(n),
         )
     return replace(

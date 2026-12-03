@@ -41,7 +41,8 @@ acc_part = proj.table[proj.table["age"] <= s.profile.fire_age]
 r1 = st.columns(4)
 with r1[0]:
     kpi("Obecny kapitał" + (" (netto, z kontami)" if s.household.enabled else ""), fmt_money(current, compact=True),
-        icon=":material/account_balance_wallet:", delta=f"+{fmt_money(s.profile.monthly_contribution)}/mies.", delta_color="off",
+        icon=":material/account_balance_wallet:",
+        delta=None if s.household.enabled else f"+{fmt_money(s.profile.monthly_contribution)}/mies.", delta_color="off",
         help="Po odliczeniu podatków należnych przy wypłacie; obejmuje IKE, IKZE, PPK, PPE, OKI i kruszce." if s.household.enabled else None)
 with r1[1]:
     kpi("Wymagany kapitał FIRE", fmt_money(target.capital, compact=True), icon=":material/flag:",
@@ -53,28 +54,24 @@ with r1[3]:
     kpi("Prognozowany wiek FIRE", fmt_age(proj.fire_age) if proj.fire_age else "poza horyzontem",
         delta=f"cel: {s.profile.fire_age} lat", delta_color="off",
         help="Ścieżka deterministyczna ze stopą geometryczną (mediana), po inflacji i kosztach.")
-r2 = st.columns(3)
-with r2[0]:
-    kpi("Lata do FIRE", years_pl(round(years_to, 1)) if years_to is not None else "—",
-        delta=(f"{fmt_num(proj.fire_age - s.profile.fire_age, 1)} r. względem celu" if proj.fire_age else None),
-        delta_color="inverse")
+probabilities = (
+    ("Powodzenie planu", "p_success",
+     "Osiągnięcie wymaganego kapitału do rozpoczęcia wypłat, pokrycie minimalnych wydatków i zachowanie kapitału do końca planu."),
+    ("Cel w docelowym wieku", "p_fire_by_target_age",
+     f"Osiągnięcie wymaganego kapitału do wieku {s.profile.fire_age} lat przy kontynuacji oszczędzania."),
+    ("Pokrycie wydatków", "p_spending_covered",
+     "Pokrycie minimalnego poziomu wydatków w każdym miesiącu po rozpoczęciu wypłat."),
+    ("Utrzymanie kapitału", "p_not_depleted",
+     f"Kapitał nie wyczerpuje się do wieku {s.profile.life_horizon_age} lat."),
+)
+summary = mc["summary"] if mc is not None and mc_fresh else None
+for col, (label, metric, description) in zip(st.columns(4), probabilities):
+    with col:
+        kpi(label, fmt_pct(summary[metric], 1) if summary is not None else "—",
+            delta=None if summary is not None else ("nieaktualne" if mc is not None else "nie obliczono"),
+            delta_color="off", help=description)
 
-prob_help = "Wynik symulacji Monte Carlo z Laboratorium ryzyka."
-if mc is not None and mc_fresh:
-    sm = mc["summary"]
-    with r2[1]:
-        kpi("P(osiągnięcia celu)", fmt_pct(sm["p_fire_by_target_age"], 1), help=prob_help + f" Do wieku {s.profile.fire_age} lat.",
-            icon=":material/casino:")
-    with r2[2]:
-        kpi("P(utrzymania kapitału)", fmt_pct(sm["p_not_depleted"], 1), help=prob_help + f" Do wieku {s.profile.life_horizon_age} lat.",
-            delta=f"sukces planu: {fmt_pct(sm['p_success'], 0)}", delta_color="off")
-else:
-    label = "nieaktualne" if mc is not None else "nie obliczono"
-    with r2[1]:
-        kpi("P(osiągnięcia celu)", "—", delta=label, delta_color="off", help="Prawdopodobieństwa są pokazywane dopiero po obliczeniach.")
-    with r2[2]:
-        kpi("P(utrzymania kapitału)", "—", delta=label, delta_color="off", help="Prawdopodobieństwa są pokazywane dopiero po obliczeniach.")
-r3 = st.columns(3)
+r3 = st.columns(4)
 with r3[0]:
     kpi("Oczekiwana stopa zwrotu", fmt_pct(ctx.stats["expected_arithmetic"], 2),
         delta=f"geometryczna {fmt_pct(ctx.stats['geometric_nominal'], 2)}", delta_color="off",
@@ -84,6 +81,10 @@ with r3[1]:
         chart=list(np.round(ctx.stats["hist_monthly"][-24:] * 100, 2)), help="Roczne odchylenie standardowe. Miniwykres: ostatnie 24 stopy miesięczne (%).")
 with r3[2]:
     kpi("Realna stopa netto", fmt_pct(ctx.stats["geometric_real_net"], 2), help="Geometryczna, po inflacji i kosztach portfela.")
+with r3[3]:
+    kpi("Lata do FIRE", years_pl(round(years_to, 1)) if years_to is not None else "—",
+        delta=(f"{fmt_num(proj.fire_age - s.profile.fire_age, 1)} r. względem celu" if proj.fire_age else None),
+        delta_color="inverse")
 
 # ------------------------------------------------------------------ FIRE idea, drawn for this plan
 with st.container(border=True):
