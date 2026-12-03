@@ -1,4 +1,4 @@
-"""Download (or update) real Yahoo Finance data into the app's SQLite database.
+"""Download (or update) real Yahoo Finance data into the app's database (SQLite or PostgreSQL).
 
 Run on a computer with Internet access, from the repository root:
 
@@ -7,7 +7,9 @@ Run on a computer with Internet access, from the repository root:
     python scripts/sync_market_db.py --from-snapshot # load an existing data/snapshot/ into the database (offline)
 
 Covers every instrument in data/instruments.json plus the FX rates the app needs.
-The database is data/fire_lab.db (or the path in FIRE_LAB_DB).
+The database is data/fire_lab.db (or the path in FIRE_LAB_DB), or the PostgreSQL database from
+DATABASE_URL / [database] url in .streamlit/secrets.toml. Pointing it at the deployed app's database
+fills the shared cache from your own computer – useful when Yahoo blocks the hosting provider.
 """
 
 import argparse
@@ -34,7 +36,7 @@ def from_snapshot(store: PriceStore) -> None:
     raw = {"Adj Close": pd.concat([adj, fx], axis=1), "Close": pd.concat([close, fx], axis=1),
            "Dividends": pd.concat([div, fx * 0.0], axis=1)}
     n = store.import_frames(raw, list(adj.columns) + list(fx.columns), source="snapshot")
-    print(f"Zaimportowano {n} wierszy z migawki do {store.path}. Przy połączeniu z Internetem aplikacja dociągnie nowsze dni.")
+    print(f"Zaimportowano {n} wierszy z migawki do {store.describe()}. Przy połączeniu z Internetem aplikacja dociągnie nowsze dni.")
 
 
 def main() -> None:
@@ -47,7 +49,7 @@ def main() -> None:
         from_snapshot(store)
         return
     tickers = [i.id for i in catalog.instruments("yfinance")] + FX
-    print(f"Synchronizacja {len(tickers)} serii z Yahoo Finance do {store.path}…")
+    print(f"Synchronizacja {len(tickers)} serii z Yahoo Finance do {store.describe()}…")
     rep = store.sync(tickers, download_yfinance, force=args.force)
     if rep.full:
         print(f"  pełna historia: {', '.join(rep.full)}")

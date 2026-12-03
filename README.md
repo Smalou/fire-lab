@@ -19,13 +19,22 @@ Testy (jednostkowe i AppTest dla wszystkich stron):
 
 ```bash
 pytest -q
+# te same testy bazy także na PostgreSQL (osobny schemat na każdy test):
+FIRE_LAB_TEST_POSTGRES_URL="postgresql://localhost/postgres" pytest -q tests/test_db.py tests/test_price_store.py tests/test_sql.py
 ```
 
 Wymagany Python 3.11 lub nowszy. Aplikacja była testowana na Pythonie 3.13 i Streamlit 1.67.
 
 ## Baza danych i profile użytkowników
 
-Scenariusze, ustawienia profilu (aktywny scenariusz, aktywny plik danych) i wczytane pliki CSV zapisują się automatycznie w bazie **SQLite** `data/fire_lab.db` (inna lokalizacja: zmienna `FIRE_LAB_DB`). Plik bazy nie trafia do repozytorium. Wyniki analiz nie są zapisywane, bo liczą się ponownie z zapisanych ustawień.
+Scenariusze, ustawienia profilu (aktywny scenariusz, aktywny plik danych) i wczytane pliki CSV zapisują się automatycznie w bazie danych:
+
+- **lokalnie (domyślnie):** plik **SQLite** `data/fire_lab.db` (inna lokalizacja: zmienna `FIRE_LAB_DB`). Plik bazy nie trafia do repozytorium.
+- **po wdrożeniu:** baza **PostgreSQL**, np. darmowy [Neon](https://neon.com), gdy ustawiony jest `DATABASE_URL` (zmienna środowiskowa albo `DATABASE_URL = "..."` / `[database] url` w `.streamlit/secrets.toml`). Kod SQL jest wspólny (`services/sql.py`), tabele tworzą się same. Dane z lokalnego SQLite przenosi `python scripts/copy_sqlite_to_postgres.py`.
+
+Instrukcja wdrożenia na Streamlit Community Cloud z bazą Neon: [docs/WDROZENIE.md](docs/WDROZENIE.md).
+
+Wyniki analiz nie są zapisywane, bo liczą się ponownie z zapisanych ustawień.
 
 | Tabela | Zawartość |
 |---|---|
@@ -50,7 +59,7 @@ Strona **Profil i dane** pokazuje, co jest zapisane, pozwala pobrać wszystkie d
 | Źródło | Opis |
 |---|---|
 | **Demo (dane syntetyczne)** | Działa offline. Ceny są wygenerowane losowo (`scripts/generate_demo_data.py`, stałe ziarno) i **nie są notowaniami rynkowymi**. Aplikacja zawsze oznacza je etykietą „DANE SYNTETYCZNE”. |
-| **Yahoo Finance (baza SQLite)** | Notowania `yfinance` (ceny skorygowane, zamknięcia, dywidendy i kursy FX) zapisywane dzień po dniu w lokalnej bazie `data/fire_lab.db` (tabele `market_prices`, `market_series`). Pierwsze użycie pobiera pełną historię, kolejne tylko brakujące dni (nie częściej niż co 6 godzin; przycisk **Odśwież** wymusza sprawdzenie). Nowa dywidenda przeskalowuje zapisaną historię cen skorygowanych tak jak Yahoo, a split powoduje ponowne pobranie całej serii. Bez Internetu aplikacja liczy na zapisanych danych i pokazuje datę ostatniego notowania. Całą bazę można wypełnić z terminala: `python scripts/sync_market_db.py` (lub `--from-snapshot`, by wczytać istniejącą migawkę). |
+| **Yahoo Finance (baza danych)** | Notowania `yfinance` (ceny skorygowane, zamknięcia, dywidendy i kursy FX) zapisywane dzień po dniu w bazie aplikacji: `data/fire_lab.db` albo PostgreSQL (tabele `market_prices`, `market_series`). Pierwsze użycie pobiera pełną historię, kolejne tylko brakujące dni (nie częściej niż co 6 godzin; przycisk **Odśwież** wymusza sprawdzenie). Nowa dywidenda przeskalowuje zapisaną historię cen skorygowanych tak jak Yahoo, a split powoduje ponowne pobranie całej serii. Bez Internetu aplikacja liczy na zapisanych danych i pokazuje datę ostatniego notowania. Całą bazę można wypełnić z terminala: `python scripts/sync_market_db.py` (lub `--from-snapshot`, by wczytać istniejącą migawkę). |
 | **Migawka Yahoo Finance** | Rzeczywiste dane zapisane lokalnie przez `python scripts/fetch_snapshot.py`, które trzeba uruchomić na komputerze z dostępem do Internetu. Dzięki migawce wyniki są powtarzalne i nie wymagają sieci. |
 | **Import CSV** | Własne ceny miesięczne lub dzienne: separator `;` albo `,`, przecinek dziesiętny, daty ISO lub DD.MM.RRRR. Klasę aktywów każdej kolumny przypisuje się w edytorze. |
 
@@ -83,7 +92,8 @@ core/                   obliczenia, niezależne od Streamlit
   withdrawal.py, sequence.py, simulation.py, risk.py, backtest.py
 services/               dane (yfinance/CSV/demo), stan sesji, cache, raporty
   wizard.py             kreator: szkic odpowiedzi → Scenario, kroki, profile ryzyka (bez Streamlit)
-  db.py                 SQLite: schemat, migracje, repozytorium (bez Streamlit)
+  db.py                 schemat, migracje, repozytorium profili i scenariuszy (bez Streamlit)
+  sql.py                wybór bazy (SQLite lub PostgreSQL), pula połączeń, tłumaczenie SQL
   persistence.py        zapis/odczyt scenariuszy z bazy, aktualizacja wersji schematu
   auth.py               logowanie Google (st.login) i profile lokalne
 components/             formatowanie PL, motyw, KPI, wykresy, panel boczny
@@ -113,5 +123,5 @@ Szczegółowe decyzje projektowe i metodologiczne są opisane w [PLAN.md](PLAN.m
 - **Guardrails** to uproszczona wersja reguł Guytona–Klingera.
 - **Formaty liczb:** pola `number_input` Streamlit zawsze pokazują kropkę dziesiętną, a paski postępu w tabelach (`ProgressColumn`) formatują procenty według języka przeglądarki. Pozostałe liczby (tabele, wykresy, wskaźniki) są formatowane po polsku. W edytorach puste komórki są oznaczane przez Streamlit jako „None”.
 - **Konta i podatki:** wszystkie konta poza kruszcami inwestują w ten sam portfel. Składka pracodawcy do PPK i PPE nie zwiększa PIT. Limity IKE i IKZE oraz kwota wolna OKI są stałe realnie. Oboje małżonkowie przechodzą na FIRE jednocześnie. Wcześniejsza wypłata z IKZE i PPK nie jest modelowana. Wartość nieruchomości na wynajem nie wlicza się do kapitału FIRE. Stan prawny: 2026 (OKI od 1.01.2027).
-- **Przechowywanie:** SQLite to jeden plik na serwerze aplikacji. Na hostingu z ulotnym dyskiem (np. Streamlit Community Cloud) baza znika przy restarcie, więc przy wdrożeniu potrzebny jest trwały dysk albo zewnętrzna baza. Goście (tryb Google bez logowania) mają scenariusze tylko w sesji, a logowanie zaczyna nową sesję, więc scenariusze gościa trzeba przed zalogowaniem wyeksportować do JSON.
+- **Przechowywanie:** SQLite to jeden plik na serwerze aplikacji. Na hostingu z ulotnym dyskiem (np. Streamlit Community Cloud) baza znika przy restarcie, dlatego wdrożenie używa zewnętrznej bazy PostgreSQL (`DATABASE_URL`, zob. [docs/WDROZENIE.md](docs/WDROZENIE.md)). Goście (tryb Google bez logowania) mają scenariusze tylko w sesji, a logowanie zaczyna nową sesję, więc scenariusze gościa trzeba przed zalogowaniem wyeksportować do JSON.
 - **Optymalizacja** (SLSQP) może nie zbiec przy skrajnych ograniczeniach. Status jest wtedy zgłaszany, a wyniki nie są ukrywane.

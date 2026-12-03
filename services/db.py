@@ -1,13 +1,16 @@
-"""SQLite persistence: user profiles, per-user settings, scenarios and imported datasets (no Streamlit).
+"""Persistence (SQLite locally, PostgreSQL when deployed): user profiles, per-user settings, scenarios and imported datasets (no Streamlit).
 
 Design
 ------
-* One file database (default ``data/fire_lab.db``, override with ``FIRE_LAB_DB``).
-* A short-lived connection per operation: safe with Streamlit's thread-per-session model.
+* Local SQLite file by default (``data/fire_lab.db``, override with ``FIRE_LAB_DB``) or a PostgreSQL
+  database when ``DATABASE_URL`` is set (e.g. Neon) – see ``services/sql.py`` for how it is chosen.
+* A short-lived connection (SQLite) or pooled connection (Postgres) per operation: safe with
+  Streamlit's thread-per-session model.
 * Scenarios are stored as a JSON document of the Pydantic ``Scenario`` model plus a few
   indexed columns (name, schema_version, timestamps). Adding fields to the model therefore
   needs no database migration; ``schema_version`` lets old documents be upgraded on load.
-* Schema migrations of the database itself are tracked with ``PRAGMA user_version``.
+* Schema migrations are tracked with ``PRAGMA user_version`` (SQLite) or the ``fire_lab_meta``
+  table (Postgres). Migrations are written in SQLite DDL and translated for Postgres.
 
 Tables
 ------
@@ -23,7 +26,6 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -31,8 +33,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+from services import sql
+from services.sql import DB_ERRORS, INTEGRITY_ERRORS  # noqa: F401 - re-exported for callers
+
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PATH = ROOT / "data" / "fire_lab.db"
+DEFAULT_PATH = sql.DEFAULT_PATH
+SCHEMA_LOCK_KEY = 7_031_001  # pg_advisory_xact_lock key of the migrations below
 
 MIGRATIONS: list[str] = [
     # 1 – initial schema
@@ -134,31 +140,65 @@ class Dataset:
 
 class Database:
     def __init__(self, path: str | os.PathLike | None = None) -> None:
-        self.path = Path(path or os.environ.get("FIRE_LAB_DB") or DEFAULT_PATH)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.target = sql.resolve_target(path)
+        if isinstance(self.target, Path):
+            self.target.parent.mkdir(parents=True, exist_ok=True)
         self.migrate()
+
+    @property
+    def path(self) -> Path | None:
+        """SQLite file (``None`` for Postgres)."""
+        return self.target if isinstance(self.target, Path) else None
+
+    @property
+    def is_postgres(self) -> bool:
+        return isinstance(self.target, str)
+
+    def describe(self) -> str:
+        return sql.describe(self.target)
+
+    def size_bytes(self) -> int | None:
+        """Size of the whole database (all profiles and the market-data cache)."""
+        try:
+            if self.path is not None:
+                return self.path.stat().st_size
+            with self.connect() as con:
+                return int(con.execute("SELECT pg_database_size(current_database())").fetchone()[0])
+        except (OSError, *DB_ERRORS):
+            return None
 
     # ------------------------------------------------------------------ plumbing
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
-        con = sqlite3.connect(self.path, timeout=10)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA foreign_keys = ON")
-        try:
-            with con:  # commit on success, rollback on error
-                yield con
-        finally:
-            con.close()
+    def connect(self) -> Iterator[Any]:
+        with sql.connect(self.target) as con:
+            yield con
+
+    def _version(self, con) -> int:
+        if not sql.is_postgres(con):
+            return con.execute("PRAGMA user_version").fetchone()[0]
+        con.execute("CREATE TABLE IF NOT EXISTS fire_lab_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+        row = con.execute("SELECT value FROM fire_lab_meta WHERE key = 'schema_version'").fetchone()
+        return row[0] if row else 0
+
+    def _set_version(self, con, version: int) -> None:
+        if not sql.is_postgres(con):
+            con.execute(f"PRAGMA user_version = {int(version)}")
+            return
+        con.execute("""INSERT INTO fire_lab_meta (key, value) VALUES ('schema_version', ?)
+                       ON CONFLICT (key) DO UPDATE SET value = excluded.value""", (version,))
 
     def migrate(self) -> int:
         with self.connect() as con:
-            con.execute("PRAGMA journal_mode = WAL")
-            version = con.execute("PRAGMA user_version").fetchone()[0]
+            if sql.is_postgres(con):
+                sql.lock_schema(con, SCHEMA_LOCK_KEY)
+            else:
+                con.execute("PRAGMA journal_mode = WAL")
+            version = self._version(con)
             if version > SCHEMA_VERSION:
-                raise RuntimeError(f"Baza {self.path} ma nowszy schemat ({version}) niż obsługiwany ({SCHEMA_VERSION}).")
+                raise RuntimeError(f"Baza {self.describe()} ma nowszy schemat ({version}) niż obsługiwany ({SCHEMA_VERSION}).")
             for i in range(version, SCHEMA_VERSION):
                 con.executescript(MIGRATIONS[i])
-                con.execute(f"PRAGMA user_version = {i + 1}")
+                self._set_version(con, i + 1)
         return SCHEMA_VERSION
 
     # ------------------------------------------------------------------ users
@@ -193,7 +233,7 @@ class Database:
         if provider:
             sql, args = sql + " WHERE provider = ?", (provider,)
         with self.connect() as con:
-            rows = con.execute(sql + " ORDER BY display_name COLLATE NOCASE", args).fetchall()
+            rows = con.execute(sql + " ORDER BY LOWER(display_name), id", args).fetchall()
         return [User(**dict(r)) for r in rows]
 
     def rename_user(self, user_id: int, display_name: str) -> None:
@@ -286,7 +326,7 @@ class Database:
         return cur.rowcount > 0
 
     @staticmethod
-    def _dataset(r: sqlite3.Row) -> Dataset:
+    def _dataset(r) -> Dataset:
         return Dataset(r["id"], r["name"], r["kind"], bytes(r["content"]), json.loads(r["meta_json"]), r["created_at"])
 
     # ------------------------------------------------------------------ export

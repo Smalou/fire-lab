@@ -1,4 +1,4 @@
-"""Local SQLite store of daily Yahoo Finance data with incremental refresh (no Streamlit).
+"""Database store (SQLite or PostgreSQL) of daily Yahoo Finance data with incremental refresh (no Streamlit).
 
 Why
 ---
@@ -12,8 +12,10 @@ Tables (shared by all profiles – market data is not personal)
 market_prices  – one row per (ticker, day): adjusted close, close, dividend (local currency)
 market_series  – one row per ticker: covered range, last successful download, last error
 
-The tables are created idempotently here and do not use ``PRAGMA user_version``, so they do
-not interfere with the migrations of ``services/db.py``.
+The tables are created idempotently here and do not use the schema version of ``services/db.py``,
+so they do not interfere with its migrations. The database is chosen like in ``services/db.py``
+(``services/sql.py``): local SQLite file by default, PostgreSQL when ``DATABASE_URL`` is set – then
+every instance of the app (and ``scripts/sync_market_db.py`` run on your own computer) shares one cache.
 
 Incremental refresh and corporate actions
 -----------------------------------------
@@ -30,20 +32,22 @@ refresh therefore re-downloads an overlap of ``OVERLAP_DAYS`` and compares it wi
 from __future__ import annotations
 
 import os
-import sqlite3
 import threading
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 import numpy as np
 import pandas as pd
 
+from services import sql
+
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PATH = ROOT / "data" / "fire_lab.db"
+DEFAULT_PATH = sql.DEFAULT_PATH
+SCHEMA_LOCK_KEY = 7_031_002  # pg_advisory_xact_lock key for creating the tables
 DEFAULT_START = "1993-01-01"
 OVERLAP_DAYS = 10
 MAX_AGE = timedelta(hours=6)  # do not ask Yahoo again within this time unless forced
@@ -108,19 +112,25 @@ class SyncReport:
 
 class PriceStore:
     def __init__(self, path: str | os.PathLike | None = None) -> None:
-        self.path = Path(path or os.environ.get("FIRE_LAB_DB") or DEFAULT_PATH)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.target = sql.resolve_target(path)
+        if isinstance(self.target, Path):
+            self.target.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as con:
+            sql.lock_schema(con, SCHEMA_LOCK_KEY)
             con.executescript(SCHEMA)
 
+    @property
+    def path(self) -> Path | None:
+        """SQLite file (``None`` for Postgres)."""
+        return self.target if isinstance(self.target, Path) else None
+
+    def describe(self) -> str:
+        return sql.describe(self.target)
+
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
-        con = sqlite3.connect(self.path, timeout=30)
-        try:
-            with con:
-                yield con
-        finally:
-            con.close()
+    def connect(self) -> Iterator[Any]:
+        with sql.connect(self.target, timeout=30, foreign_keys=False) as con:
+            yield con
 
     # ------------------------------------------------------------------ status
     def info(self, tickers: Iterable[str] | None = None) -> dict[str, SeriesInfo]:
@@ -152,12 +162,16 @@ class PriceStore:
         """Stored daily data in the same layout as ``download_yfinance`` returns."""
         if not tickers:
             return {f: pd.DataFrame() for f in FIELDS}
+        cols = ["ticker", "day", "adj_close", "close", "dividend"]
         with self.connect() as con:
-            df = pd.read_sql_query(
-                f"SELECT ticker, day, adj_close, close, dividend FROM market_prices "
+            rows = con.execute(
+                f"SELECT {', '.join(cols)} FROM market_prices "
                 f"WHERE ticker IN ({','.join('?' * len(tickers))}) ORDER BY day",
-                con, params=tickers,
-            )
+                tickers,
+            ).fetchall()
+        df = pd.DataFrame([tuple(r) for r in rows], columns=cols)
+        for c in ("adj_close", "close", "dividend"):
+            df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
         df["day"] = pd.to_datetime(df["day"])
         out = {}
         for f, col in zip(FIELDS, ("adj_close", "close", "dividend")):
@@ -169,22 +183,25 @@ class PriceStore:
         return out
 
     # ------------------------------------------------------------------ write
-    def _replace_all(self, con: sqlite3.Connection, ticker: str, frame: pd.DataFrame, source: str) -> int:
+    def _replace_all(self, con: Any, ticker: str, frame: pd.DataFrame, source: str) -> int:
         con.execute("DELETE FROM market_prices WHERE ticker = ?", (ticker,))
         return self._upsert(con, ticker, frame, source)
 
-    def _upsert(self, con: sqlite3.Connection, ticker: str, frame: pd.DataFrame, source: str) -> int:
+    def _upsert(self, con: Any, ticker: str, frame: pd.DataFrame, source: str) -> int:
         rows = [
             (ticker, d.strftime("%Y-%m-%d"), _num(a), _num(c), float(v) if pd.notna(v) else 0.0)
             for d, a, c, v in zip(frame.index, frame["adj"], frame["close"], frame["div"])
         ]
         con.executemany(
-            "INSERT OR REPLACE INTO market_prices (ticker, day, adj_close, close, dividend) VALUES (?, ?, ?, ?, ?)", rows
+            """INSERT INTO market_prices (ticker, day, adj_close, close, dividend) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (ticker, day) DO UPDATE SET adj_close = excluded.adj_close, close = excluded.close,
+                   dividend = excluded.dividend""",
+            rows,
         )
         self._touch(con, ticker, source, fetched=True, error=None)
         return len(rows)
 
-    def _touch(self, con: sqlite3.Connection, ticker: str, source: str, fetched: bool, error: str | None) -> None:
+    def _touch(self, con: Any, ticker: str, source: str, fetched: bool, error: str | None) -> None:
         first, last, n = con.execute(
             "SELECT MIN(day), MAX(day), COUNT(*) FROM market_prices WHERE ticker = ?", (ticker,)
         ).fetchone()
