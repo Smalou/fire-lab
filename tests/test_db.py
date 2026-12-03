@@ -1,16 +1,14 @@
-import sqlite3
-
 import pytest
 
 from core.models import SCHEMA_VERSION
 from services import persistence
-from services.db import Database, slugify
+from services.db import INTEGRITY_ERRORS, Database, slugify
 from services.scenarios import clone, default_scenarios
 
 
 @pytest.fixture
-def db(tmp_path) -> Database:
-    return Database(tmp_path / "t.db")
+def db(db_target) -> Database:
+    return Database(db_target)
 
 
 def test_migrations_are_idempotent(tmp_path):
@@ -36,7 +34,7 @@ def test_user_upsert_is_keyed_by_provider_and_subject(db):
     u3 = db.upsert_user("local", "sub-1", "Lokalny")
     assert u1.id == u2.id != u3.id
     assert db.get_user(u1.id).display_name == "Ala Nowak"
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(INTEGRITY_ERRORS):
         db.upsert_user("facebook", "x", "X")
 
 

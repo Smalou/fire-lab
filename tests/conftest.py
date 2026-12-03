@@ -1,5 +1,7 @@
 import os
 import sys
+import uuid
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,40 @@ def _isolated_database(tmp_path_factory):
     """Never touch data/fire_lab.db from tests."""
     os.environ["FIRE_LAB_DB"] = str(tmp_path_factory.mktemp("db") / "fire_lab_test.db")
     yield
+
+
+PG_TEST_URL = os.environ.get("FIRE_LAB_TEST_POSTGRES_URL")
+
+
+def _with_search_path(url: str, schema: str) -> str:
+    parts = urlsplit(url)
+    query = dict(parse_qsl(parts.query))
+    query["options"] = f"-csearch_path={schema}"
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def db_target(request, tmp_path):
+    """Database location for repository tests: a temp SQLite file, and – when
+    FIRE_LAB_TEST_POSTGRES_URL is set – a fresh schema in that PostgreSQL database."""
+    if request.param == "sqlite":
+        yield str(tmp_path / "t.db")
+        return
+    if not PG_TEST_URL:
+        pytest.skip("FIRE_LAB_TEST_POSTGRES_URL not set")
+    import psycopg
+
+    from services import sql
+
+    schema = f"t_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(PG_TEST_URL, autocommit=True) as con:
+        con.execute(f"CREATE SCHEMA {schema}")
+    try:
+        yield _with_search_path(PG_TEST_URL, schema)
+    finally:
+        sql.close_pools()
+        with psycopg.connect(PG_TEST_URL, autocommit=True) as con:
+            con.execute(f"DROP SCHEMA {schema} CASCADE")
 
 
 @pytest.fixture

@@ -20,7 +20,9 @@ if _st_version < MIN_STREAMLIT:
     st.stop()
 
 from components.theme import ICONS  # noqa: E402
-from services import state  # noqa: E402
+from services import auth, state  # noqa: E402
+
+auth.configure_database()  # DATABASE_URL from secrets -> PostgreSQL; otherwise local SQLite
 
 st.set_page_config(
     page_title="FIRE Lab – od akumulacji do niezależności finansowej",

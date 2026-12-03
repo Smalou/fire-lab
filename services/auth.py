@@ -12,6 +12,7 @@ Modes
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -47,9 +48,25 @@ def _database(path: str | None) -> Database:
     return Database(path)
 
 
-def database() -> Database:
-    import os
+def configure_database() -> None:
+    """Expose the Postgres URL from Streamlit secrets to the database layer (``services/sql.py``).
 
+    Accepted forms in ``secrets.toml`` (local file or the Secrets box of Streamlit Community Cloud)::
+
+        DATABASE_URL = "postgresql://..."        # or
+        [database]
+        url = "postgresql://..."
+
+    An explicit ``DATABASE_URL`` environment variable wins.
+    """
+    if os.environ.get("DATABASE_URL"):
+        return
+    url = (_secret("database", {}) or {}).get("url") or _secret("DATABASE_URL", None)
+    if isinstance(url, str) and url.strip():
+        os.environ["DATABASE_URL"] = url.strip()
+
+
+def database() -> Database:
     return _database(os.environ.get("FIRE_LAB_DB") or _secret("fire_lab", {}).get("db_path"))
 
 
