@@ -59,6 +59,7 @@ pages = {
     ],
     "Wiedza": [
         st.Page("views/methodology.py", title="Metodologia", icon=ICONS["methodology"], url_path="metodologia"),
+        st.Page("views/under_the_hood.py", title="Pod maską", icon=ICONS["code"], url_path="pod-maska"),
     ],
     "Konto": [
         st.Page("views/profile.py", title="Profil i dane", icon=ICONS["profile"], url_path="profil"),

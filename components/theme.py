@@ -82,6 +82,7 @@ ICONS = {
     "post_fire": ":material/beach_access:",
     "scenarios": ":material/compare_arrows:",
     "methodology": ":material/menu_book:",
+    "code": ":material/code:",
     "profile": ":material/account_circle:",
     "save": ":material/save:",
     "run": ":material/play_arrow:",
