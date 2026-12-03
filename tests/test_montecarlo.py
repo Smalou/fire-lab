@@ -80,6 +80,19 @@ def test_lifecycle_mc_probabilities_in_range(toy_returns):
     assert out["p_success"] <= min(out["p_not_depleted"], out["p_spending_covered"]) + 1e-12
 
 
+@pytest.mark.parametrize(("capital", "expected_success"), [(400_000, 0.0), (1_200_000, 1.0)])
+def test_plan_success_requires_reaching_capital_goal_before_withdrawals(capital, expected_success):
+    profile = InvestorProfile(current_age=58, fire_age=60, life_horizon_age=70, initial_capital=capital,
+                              monthly_contribution=0, retirement_monthly_expenses=4_000)
+    s = Scenario(profile=profile)
+    plan = build_plan(s, 0)
+    withdrawal = s.withdrawal.model_copy(update={"constant_basis": "spending"})
+    summary = summarize(run_lifecycle(np.zeros((2, plan.n_months)), plan, withdrawal))
+
+    assert summary["p_spending_covered"] == summary["p_not_depleted"] == 1
+    assert summary["p_success"] == expected_success
+
+
 def test_stress_injection():
     base = np.zeros((2, 100))
     path = hypothetical_stress_path(HYPOTHETICAL_SCENARIOS["Globalny krach akcyjny"], ["A", "B"],

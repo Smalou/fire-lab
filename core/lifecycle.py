@@ -459,14 +459,15 @@ def summarize(res: LifecycleResult) -> dict[str, float]:
     plan = res.plan
     retired = res.fire_month >= 0
     depleted = res.depletion_month >= 0
-    fire_ok_by_target = (res.first_hit_month >= 0) & (res.first_hit_month <= plan.fire_month)
+    reached_target = res.first_hit_month >= 0
+    fire_ok_by_target = reached_target & (res.first_hit_month <= plan.fire_month)
     out = {
         "n_paths": float(res.n_paths),
         "p_fire_by_target_age": float(np.mean(fire_ok_by_target)),
         "p_retired": float(np.mean(retired)),
         "p_not_depleted": float(np.mean(~depleted)),
         "p_spending_covered": float(np.mean(retired & ~res.shortfall)),
-        "p_success": float(np.mean(retired & ~depleted & ~res.shortfall)),
+        "p_success": float(np.mean(reached_target & retired & ~depleted & ~res.shortfall)),
         "p_illiquid_shortfall": float(np.mean(res.illiquid_shortfall)) if res.illiquid_shortfall is not None else 0.0,
         "median_terminal_wealth": float(np.median(res.terminal_wealth)),
         "median_total_withdrawals": float(np.median(res.total_withdrawals)),

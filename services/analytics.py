@@ -7,7 +7,7 @@ data window to use, caches expensive calls and packages results for views.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -17,11 +17,11 @@ from core import portfolio as pf
 from core.backtest import STRATEGY_LABELS, run_backtest
 from core.fire import build_plan, deterministic_projection, required_capital
 from core.lifecycle import deflate_returns, run_lifecycle, summarize
-from core.models import BacktestSettings, RetirementRule, Scenario, WithdrawalStrategy
+from core.models import BacktestSettings, OptimizationMethod, RetirementRule, Scenario, WithdrawalStrategy
 from core.returns import arithmetic_to_geometric, nominal_to_real
 from core.risk import var_es
 from core.simulation import ReturnModelSpec, horizon_returns, simulate_portfolio_returns, simulate_weighted_returns
-from core.withdrawal import run_decumulation, strategy_variants
+from core.withdrawal import decumulation_plan, run_decumulation, strategy_variants
 from services import catalog
 from services.market_data import (
     DataCheck,
@@ -280,6 +280,15 @@ def return_spec(s: Scenario, n_months: int, n_paths: int | None = None) -> Retur
                            shrinkage=sim.shrinkage or s.market.covariance_method == "ledoit_wolf")
 
 
+def accumulation_summary(first_hit: np.ndarray, current_age: int, target_month: int) -> dict[str, float]:
+    reached = first_hit >= 0
+    return {
+        "p_fire_by_target_age": float(np.mean(reached & (first_hit <= target_month))),
+        "p_fire_ever": float(np.mean(reached)),
+        "median_fire_age": float(current_age + np.median(first_hit[reached]) / 12) if reached.any() else float("nan"),
+    }
+
+
 def run_monte_carlo(ctx: Context, progress: Callable[[float, str], None] | None = None) -> dict:
     """Full life-cycle Monte Carlo. Returns a compact, serialisable payload."""
     s = ctx.scenario
@@ -293,24 +302,19 @@ def run_monte_carlo(ctx: Context, progress: Callable[[float, str], None] | None 
     real = deflate_returns(nominal, s.return_deflator)
     gold = deflate_returns(gold_nom, s.return_deflator) if gold_nom is not None else None
     ws = s.withdrawal
-    income = income_yield_or_none(ctx)
     note = None
     if ws.strategy == WithdrawalStrategy.INCOME_ONLY and income is None:
         ws = ws.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL})
         note = "Brak danych o dochodzie portfela – zastosowano stałą realną wypłatę."
     res = run_lifecycle(real, plan, ws, income, gold)
     # accumulation-only run: distribution of the age at which the target is reached
-    acc_plan = build_plan(s.model_copy(update={"fire": s.fire.model_copy(update={"retirement_rule": RetirementRule.FIXED_AGE})}),
-                          ctx.stats["geometric_real_net"], income_yield=income)
-    acc_plan.fire_month = acc_plan.max_work_month
+    acc_plan = replace(plan, retirement_rule=RetirementRule.FIXED_AGE, fire_month=plan.max_work_month)
     acc = run_lifecycle(real, acc_plan, ws.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL}), None, gold)
     if progress:
         progress(0.95, "Miary ryzyka: VaR, ES, percentyle")
     summ = summarize(res)
     fh = acc.first_hit_month
-    summ["p_fire_by_target_age"] = float(np.mean((fh >= 0) & (fh <= plan.fire_month)))
-    summ["median_fire_age"] = float(s.profile.current_age + np.median(fh[fh >= 0]) / 12) if (fh >= 0).any() else float("nan")
-    summ["p_fire_ever"] = float(np.mean(fh >= 0))
+    summ.update(accumulation_summary(fh, s.profile.current_age, plan.fire_month))
     h = s.simulation.var_horizon_years * 12
     var = var_es(horizon_returns(nominal, h), s.simulation.var_confidence, s.profile.initial_capital, s.simulation.var_horizon_years)
     ages = res.ages()
@@ -340,6 +344,58 @@ def run_monte_carlo(ctx: Context, progress: Callable[[float, str], None] | None 
         "note": note,
         "sample_paths": res.wealth_start_year[:25],
     }
+
+
+# ------------------------------------------------------------------ comparison of both phases
+
+
+def compare_portfolio_phases(ctx: Context) -> dict:
+    """Compare allocations with paired market draws and a common starting point for each phase."""
+    s = ctx.scenario
+    portfolio = s.portfolio
+    candidates = {"Portfel aktywnego scenariusza": ctx.weights}
+    errors = {}
+    for method, name in [(OptimizationMethod.MIN_VARIANCE, "Minimalna zmienność"),
+                         (OptimizationMethod.MAX_SHARPE, "Maksymalny Sharpe")]:
+        try:
+            result = pf.optimize_portfolio(method, ctx.moments, s.market.risk_free_rate, portfolio.min_weight,
+                                           portfolio.max_weight, portfolio.allow_short)
+        except (ValueError, pf.OptimizationError) as exc:
+            errors[name] = str(exc)
+            continue
+        if result.success:
+            candidates[name] = result.weights
+        else:
+            errors[name] = result.message
+
+    withdrawal = s.withdrawal.model_copy(update={"strategy": WithdrawalStrategy.CONSTANT_REAL,
+                                                 "constant_basis": "spending"})
+    reference = s.model_copy(update={"withdrawal": withdrawal})
+    real_net = ctx.stats["geometric_real_net"]
+    income = income_yield_or_none(ctx)
+    plan = build_plan(reference, real_net, income_yield=income)
+    acc = replace(plan, retirement_rule=RetirementRule.FIXED_AGE, fire_month=plan.max_work_month)
+    dec = decumulation_plan(reference, plan.fire_target, real_net, gold_real_annual(ctx), income)
+    spec = return_spec(s, plan.n_months)
+    offset = plan.fire_month
+    rows = []
+    for name, weights in candidates.items():
+        candidate = replace(ctx, weights=weights)
+        candidate.stats = portfolio_stats(candidate)
+        taxable_yield = (income_yield_or_none(candidate) or 0.0) if plan.accounts is not None else 0.0
+        nominal, gold_nominal = simulate_paths(candidate, spec)
+        real = deflate_returns(nominal, s.return_deflator)
+        gold = deflate_returns(gold_nominal, s.return_deflator) if gold_nominal is not None else None
+        accumulation = run_lifecycle(real, replace(acc, taxable_income_yield=taxable_yield), withdrawal, None, gold)
+        dec_gold = gold[:, offset:] if gold is not None else None
+        withdrawals = summarize(run_lifecycle(real[:, offset:], replace(dec, taxable_income_yield=taxable_yield),
+                                              withdrawal, None, dec_gold))
+        rows.append({"portfolio": name, "weights": weights.tolist(),
+                     **accumulation_summary(accumulation.first_hit_month, plan.current_age, offset),
+                     "p_spending_covered": withdrawals["p_spending_covered"],
+                     "p_not_depleted": withdrawals["p_not_depleted"]})
+    return {"rows": rows, "errors": errors, "target": plan.fire_target, "n_paths": spec.n_paths,
+            "accumulation_end_age": plan.current_age + plan.max_work_month // 12}
 
 
 # ------------------------------------------------------------------ decumulation

@@ -34,6 +34,16 @@ mc, mc_fresh, _ = state.get_result(s, "montecarlo")
 RATES = [round(x, 4) for x in np.arange(0.025, 0.0801, 0.0025)]
 income_ok = ctx.stats["income_available"]
 
+with st.container(border=True):
+    c1, c2 = st.columns(2)
+    cap_opts = ["target", "custom"] + (["mc"] if mc is not None and mc_fresh else [])
+    cap_mode = c1.radio("Kapitał na start wypłat", cap_opts, key="ui_cap_mode",
+                        format_func={"target": "Wymagany kapitał FIRE", "custom": "Własna kwota",
+                                     "mc": f"Mediana majątku w wieku {s.profile.fire_age} lat (Monte Carlo)"}.get)
+    custom_cap = c2.number_input("Własna kwota kapitału (PLN, realnie)", 0.0, 1e10, min(target.capital, 1e10),
+                                 50_000.0, format="%.0f", disabled=cap_mode != "custom",
+                                 key=f"ui_pf_custom_cap_{s.id}")
+
 with st.form("withdrawal_form"):
     opts = [x for x in WithdrawalStrategy if income_ok or x != WithdrawalStrategy.INCOME_ONLY]
     strat = st.segmented_control("Strategia wypłat w scenariuszu", opts, default=ws.strategy if ws.strategy in opts else opts[0],
@@ -48,7 +58,7 @@ with st.form("withdrawal_form"):
                                  format_func=lambda x: fmt_pct(x, 2), help="Dla stałej realnej wypłaty i Guardrails.")
     pct_rate = c3.select_slider("Stały % portfela (rocznie)", RATES, value=min(RATES, key=lambda x: abs(x - ws.percent_rate)),
                                 format_func=lambda x: fmt_pct(x, 2))
-    c1, c2, c3 = st.columns(3)
+    c1, c2 = st.columns(2)
     floor = c1.select_slider("Minimalny akceptowalny poziom wydatków", [round(x / 20, 2) for x in range(10, 21)],
                              value=nearest([round(x / 20, 2) for x in range(10, 21)], ws.spending_floor_share), format_func=lambda x: fmt_pct(x, 0),
                       help="Wydatki pokryte = konsumpcja ≥ próg × wymagane wydatki w każdym miesiącu po FIRE.")
@@ -57,12 +67,6 @@ with st.form("withdrawal_form"):
                           help="Uproszczenie: wypłata brutto = netto / (1 − t). Nie jest to model polskiego systemu podatkowego. "
                                "Przy włączonym majątku i kontach podatki (Belka, 10% z IKZE) liczone są przy każdej sprzedaży, "
                                "więc to pole jest pomijane.")
-    cap_opts = ["target", "custom"] + (["mc"] if mc is not None and mc_fresh else [])
-    cap_mode = c3.radio("Kapitał na start FIRE", cap_opts, key="ui_cap_mode",
-                        format_func={"target": "Wymagany kapitał FIRE", "custom": "Własna kwota",
-                                     "mc": "Mediana z Monte Carlo"}.get)
-    custom_cap = st.number_input("Własna kwota kapitału (PLN, realnie)", 0.0, 1e10, float(round(target.capital, -3)), 50_000.0,
-                                 format="%.0f", disabled=cap_mode != "custom")
     with st.popover("Parametry Guardrails", icon=":material/tune:"):
         steps = [round(x / 20, 2) for x in range(1, 13)]
         g_up = st.select_slider("Górna bariera (+% stopy początkowej)", steps, value=nearest(steps, ws.guardrail_upper),
@@ -103,8 +107,11 @@ if run:
         st.stop()
     s = state.active()
     ctx = analytics.get_context(s)
-    start_cap = {"target": target.capital, "custom": custom_cap,
-                 "mc": float(np.median(mc["wealth_at_fire"])) if mc is not None else target.capital}[cap_mode]
+    start_cap = target.capital
+    if cap_mode == "custom":
+        start_cap = custom_cap
+    elif cap_mode == "mc":
+        start_cap = float(np.median(mc["wealth_at_fire"]))
     bar = st.progress(0.0, text="Start")
     with st.status("Symulacja dekumulacji", expanded=False) as status:
         out = analytics.run_decumulation_lab(ctx, start_cap, lambda f, t: bar.progress(min(f, 1.0), text=t))

@@ -415,4 +415,5 @@ RESULT_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "backtest": ("market", "portfolio", "backtest"),
     "montecarlo": ("market", "portfolio", "profile", "fire", "simulation", "withdrawal", "household"),
     "decumulation": ("market", "portfolio", "profile", "fire", "simulation", "withdrawal", "household"),
+    "portfolio_phases": ("market", "portfolio", "profile", "fire", "simulation", "withdrawal", "household"),
 }

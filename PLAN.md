@@ -3,6 +3,12 @@
 > Od akumulacji do niezależności finansowej.
 > Pytanie badawcze: czy strategia inwestycyjna optymalna w fazie akumulacji kapitału pozostaje optymalna po osiągnięciu niezależności finansowej?
 
+## Poprawki po audycie aplikacji
+
+1. Ujednolicić definicję sukcesu w silniku, interfejsie i raporcie. Scenariusz, który nigdy nie osiąga wymaganego kapitału, ma 0% sukcesu, a porównywarka sygnalizuje brak mediany wieku.
+2. Udostępnić własną kwotę kapitału przed pierwszym obliczeniem, pokazać główne prawdopodobieństwa osobno na pulpicie oraz umożliwić gościowi pobranie planu z ekranu potwierdzenia.
+3. Porównać te same portfele przed FIRE i po FIRE przy wspólnych założeniach oraz zweryfikować obliczenia i główne ścieżki w przeglądarce.
+
 ## 1. Stan wyjściowy repozytorium
 
 Repozytorium `Smalou/fire-lab` zawierało wyłącznie jednolinijkowy `README.md`. Brak kodu do zachowania – aplikacja budowana od podstaw.

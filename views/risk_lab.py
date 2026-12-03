@@ -104,7 +104,7 @@ with c3:
         help=f"Odsetek ścieżek, na których portfel nie wyczerpuje się do wieku {s.profile.life_horizon_age} lat.")
 with c4:
     kpi("P(sukcesu planu)", fmt_pct(summ["p_success"], 1),
-        help="FIRE osiągnięte, kapitał niewyczerpany i wydatki pokryte co najmniej w progu minimalnym w każdym miesiącu.",
+        help="Wymagany kapitał osiągnięty do rozpoczęcia wypłat, kapitał niewyczerpany i minimalne wydatki pokryte w każdym miesiącu wypłat.",
         delta=f"pokrycie wydatków: {fmt_pct(summ['p_spending_covered'], 0)}", delta_color="off")
 c1, c2, c3, c4 = st.columns(4)
 with c1:
