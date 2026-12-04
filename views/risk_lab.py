@@ -21,7 +21,7 @@ from services import analytics, state
 
 state.init()
 s = state.active()
-page_header("Laboratorium ryzyka", "Symulacja Monte Carlo całego cyklu: akumulacja, przejście na FIRE i wypłaty do końca horyzontu.")
+page_header("Laboratorium ryzyka", "Jak często Twój plan pozwala zakończyć pracę i utrzymać się z oszczędności? Symulacja sprawdza ten sam plan przy wielu możliwych przebiegach rynku.")
 ctx = analytics.get_context(s)
 data_badge(ctx)
 if not context_guard(ctx):
@@ -32,29 +32,32 @@ PATHS = [100, 250, 500, 1000, 2000, 5000, 10000]
 CONF = [0.90, 0.95, 0.975, 0.99]
 
 with st.form("mc_form"):
-    c1, c2, c3, c4 = st.columns([2, 2, 1, 1])
-    model = c1.segmented_control("Model stóp zwrotu", list(SimulationModel), default=sim.model, required=True,
-                                 format_func={SimulationModel.PARAMETRIC: "Parametryczny",
-                                              SimulationModel.BOOTSTRAP: "Block bootstrap"}.get,
-                                 help="Parametryczny: rozkład normalny/t-Studenta logarytmicznych stóp aktywów z macierzą kowariancji. "
-                                      "Bootstrap: losowanie bloków historycznych miesięcy (zachowuje korelacje i autokorelację).")
-    n_paths = c2.select_slider("Liczba ścieżek", PATHS, value=min(PATHS, key=lambda x: abs(x - sim.n_paths)),
-                               format_func=lambda x: fmt_num(x))
-    seed = c3.number_input("Ziarno losowe", 0, 2**31 - 1, sim.seed, 1, help="Te same parametry i ziarno = identyczne wyniki.")
-    horizon = c4.number_input("Horyzont (wiek)", s.profile.fire_age + 1, 120, s.profile.life_horizon_age, 1)
-    c1, c2, c3 = st.columns(3)
-    fat = c1.toggle("Grube ogony (t-Studenta)", value=sim.fat_tails, disabled=False,
-                    help="Tylko model parametryczny: rozkład t z tą samą macierzą kowariancji – częstsze skrajne miesiące.")
-    shrink = c2.toggle("Shrinkage kowariancji (Ledoit–Wolf)", value=sim.shrinkage)
-    conf = c3.select_slider("Poziom ufności VaR / ES", CONF, value=min(CONF, key=lambda x: abs(x - sim.var_confidence)),
-                            format_func=lambda x: fmt_pct(x, 1))
-    with st.popover("Ustawienia zaawansowane", icon=":material/tune:"):
+    st.subheader("Jak długo mają wystarczyć pieniądze?", anchor=False)
+    st.write(f"Docelowy wiek zakończenia pracy w Twoim planie to {s.profile.fire_age} lat. Wybierz wiek, do którego chcesz sprawdzić wydatki i stan portfela.")
+    horizon = st.number_input("Do którego roku życia sprawdzić plan?", s.profile.fire_age + 1, 120, s.profile.life_horizon_age, 1)
+    with st.expander("Sposób symulacji i liczba losowań"):
+        c1, c2, c3 = st.columns([2, 2, 1])
+        model = c1.segmented_control("Model stóp zwrotu", list(SimulationModel), default=sim.model, required=True,
+                                     format_func={SimulationModel.PARAMETRIC: "Parametryczny",
+                                                  SimulationModel.BOOTSTRAP: "Block bootstrap"}.get,
+                                     help="Parametryczny: rozkład normalny/t-Studenta logarytmicznych stóp aktywów z macierzą kowariancji. "
+                                          "Bootstrap: losowanie bloków historycznych miesięcy (zachowuje korelacje i autokorelację).")
+        n_paths = c2.select_slider("Liczba ścieżek", PATHS, value=min(PATHS, key=lambda x: abs(x - sim.n_paths)),
+                                   format_func=lambda x: fmt_num(x))
+        seed = c3.number_input("Ziarno losowe", 0, 2**31 - 1, sim.seed, 1, help="Te same parametry i ziarno = identyczne wyniki.")
+        c1, c2, c3 = st.columns(3)
+        fat = c1.toggle("Grube ogony (t-Studenta)", value=sim.fat_tails, disabled=False,
+                        help="Tylko model parametryczny: rozkład t z tą samą macierzą kowariancji – częstsze skrajne miesiące.")
+        shrink = c2.toggle("Shrinkage kowariancji (Ledoit–Wolf)", value=sim.shrinkage)
+        conf = c3.select_slider("Poziom ufności VaR / ES", CONF, value=min(CONF, key=lambda x: abs(x - sim.var_confidence)),
+                                format_func=lambda x: fmt_pct(x, 1))
+    with st.expander("Parametry modelu i miary strat"):
         dof = st.number_input("Stopnie swobody t-Studenta", 2.5, 100.0, sim.t_dof, 0.5)
         block = st.number_input("Długość bloku bootstrap (mies.)", 1, 60, sim.block_months, 1)
         haircut = st.number_input("Korekta oczekiwanej stopy (p.p. rocznie, w dół)", -5.0, 10.0, sim.return_haircut * 100, 0.25,
                                   help="Ostrożnościowe obniżenie historycznej średniej (np. 1 p.p.).")
         var_h = st.number_input("Horyzont VaR / ES (lata)", 1, 30, sim.var_horizon_years, 1)
-    run = st.form_submit_button("Uruchom symulację Monte Carlo", type="primary", icon=":material/play_arrow:")
+    run = st.form_submit_button("Sprawdź szanse planu", type="primary", icon=":material/play_arrow:")
 
 if run:
     new = s.model_copy(deep=True)
@@ -81,8 +84,6 @@ if run:
 
 res, fresh, at = state.get_result(s, "montecarlo")
 if res is None:
-    st.info("Ustaw parametry i uruchom symulację. Prawdopodobieństwa pojawią się po obliczeniach – aplikacja nie pokazuje "
-            "wartości szacunkowych bez symulacji.", icon=":material/info:")
     st.stop()
 stale_notice(at, fresh)
 for msg in analytics.assumption_warnings(ctx):
@@ -92,33 +93,31 @@ if res.get("note"):
 summ = res["summary"]
 var = res["var"]
 
-c1, c2, c3, c4 = st.columns(4)
-with c1:
-    kpi("P(FIRE w docelowym wieku)", fmt_pct(summ["p_fire_by_target_age"], 1),
-        help=f"Odsetek ścieżek, na których realny majątek osiąga cel do wieku {s.profile.fire_age} lat (przy kontynuacji akumulacji).",
-        delta=f"kiedykolwiek do wieku {s.fire.max_work_age}: {fmt_pct(summ['p_fire_ever'], 0)}", delta_color="off")
-with c2:
-    kpi("Mediana wieku FIRE", fmt_age(summ["median_fire_age"]), help="Mediana wieku pierwszego osiągnięcia celu (ścieżki, które go osiągają).")
-with c3:
-    kpi("P(utrzymania kapitału)", fmt_pct(summ["p_not_depleted"], 1),
-        help=f"Odsetek ścieżek, na których portfel nie wyczerpuje się do wieku {s.profile.life_horizon_age} lat.")
-with c4:
-    kpi("P(sukcesu planu)", fmt_pct(summ["p_success"], 1),
-        help="Wymagany kapitał osiągnięty do rozpoczęcia wypłat, kapitał niewyczerpany i minimalne wydatki pokryte w każdym miesiącu wypłat.",
-        delta=f"pokrycie wydatków: {fmt_pct(summ['p_spending_covered'], 0)}", delta_color="off")
-c1, c2, c3, c4 = st.columns(4)
-with c1:
-    kpi(f"VaR {fmt_pct(var.confidence, 1)} / {var.horizon_years} r.", fmt_pct(var.var, 1), delta=f"{fmt_money(-var.var_amount, compact=True)}",
-        delta_color="normal", help="Strata stopy zwrotu portfela (bez przepływów) przekroczona z prawd. 1−α w horyzoncie H. "
-                                    "Kwota odniesiona do obecnego kapitału.")
-with c2:
-    kpi(f"Expected Shortfall {fmt_pct(var.confidence, 1)}", fmt_pct(var.es, 1), delta=f"{fmt_money(-var.es_amount, compact=True)}",
-        delta_color="normal", help="Średnia strata w najgorszych (1−α) scenariuszach – miara ogona rozkładu.")
-with c3:
-    kpi("Mediana majątku końcowego", fmt_money(summ["median_terminal_wealth"], compact=True), help="Realnie, w dzisiejszych złotych.")
-with c4:
-    kpi("Ścieżki / model", f"{fmt_num(res['n_paths'])}", delta=f"{'bootstrap' if res['model'] == 'bootstrap' else 'parametryczny'} · ziarno {res['seed']}",
-        delta_color="off")
+st.subheader("W ilu symulacjach plan się powiódł?", anchor=False)
+st.metric("Powodzenie całego planu", fmt_pct(summ["p_success"], 1))
+st.write(f"Porównano {fmt_num(res['n_paths'])} możliwych przebiegów rynku. Plan się powiódł, jeśli na początku wypłat udało się zgromadzić wymagany kapitał, "
+         "portfel wystarczył do końca i w każdym miesiącu wypłat wystarczyło na minimalne wydatki.")
+c1, c2, c3 = st.columns(3)
+c1.metric("Cel osiągnięty na czas", fmt_pct(summ["p_fire_by_target_age"], 1))
+c2.metric("Pieniądze wystarczyły do końca", fmt_pct(summ["p_not_depleted"], 1))
+c3.metric("Wydatki pokryte co miesiąc", fmt_pct(summ["p_spending_covered"], 1))
+with st.expander("Wiek osiągnięcia celu, majątek końcowy i miary ryzyka"):
+    st.write(f"W symulacjach, w których osiągnięto cel, mediana wieku jego osiągnięcia wyniosła {fmt_age(summ['median_fire_age'])}."
+             if pd.notna(summ["median_fire_age"]) else "W żadnej symulacji cel nie został osiągnięty.")
+    st.caption(f"Cel do maksymalnego wieku pracy osiągnięto w {fmt_pct(summ['p_fire_ever'], 1)} symulacji.")
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        kpi(f"VaR {fmt_pct(var.confidence, 1)} / {var.horizon_years} r.", fmt_pct(var.var, 1), delta=f"{fmt_money(-var.var_amount, compact=True)}",
+            delta_color="normal", help="Strata stopy zwrotu portfela (bez przepływów) przekroczona z prawd. 1−α w horyzoncie H. "
+                                        "Kwota odniesiona do obecnego kapitału.")
+    with c2:
+        kpi(f"Expected Shortfall {fmt_pct(var.confidence, 1)}", fmt_pct(var.es, 1), delta=f"{fmt_money(-var.es_amount, compact=True)}",
+            delta_color="normal", help="Średnia strata w najgorszych (1−α) scenariuszach – miara ogona rozkładu.")
+    with c3:
+        kpi("Mediana majątku końcowego", fmt_money(summ["median_terminal_wealth"], compact=True), help="Realnie, w dzisiejszych złotych.")
+    with c4:
+        kpi("Ścieżki / model", f"{fmt_num(res['n_paths'])}", delta=f"{'bootstrap' if res['model'] == 'bootstrap' else 'parametryczny'} · ziarno {res['seed']}",
+            delta_color="off")
 
 if s.household.enabled:
     k1, k2 = st.columns([1, 3], vertical_alignment="center")
@@ -133,10 +132,11 @@ if s.household.enabled:
     for msg in res.get("capped", []):
         st.caption(f":material/warning: {msg}")
 
-tabs = st.tabs([":material/ssid_chart: Wachlarz", ":material/bar_chart: Rozkłady", ":material/table: Percentyle",
+tabs = st.tabs([":material/ssid_chart: Majątek w czasie", ":material/bar_chart: Rozkłady", ":material/table: Percentyle",
                 ":material/grid_on: Mapa sukcesu", ":material/tune: Wrażliwość", ":material/bolt: Scenariusze kryzysowe"])
 
 with tabs[0]:
+    st.caption("Środkowa linia pokazuje medianę majątku. W połowie symulacji majątek był wyższy, a w połowie niższy. Kolorowe pasma pokazują rozrzut wyników.")
     log_scale = st.toggle("Skala logarytmiczna", key="ui_mc_log", help="Ułatwia odczyt dolnych percentyli przy szerokim rozkładzie.")
     fan = fan_chart(res["ages"], np.maximum(res["wealth_percentiles"], 1.0) if log_scale else res["wealth_percentiles"],
                     res["target"], s.profile.fire_age)

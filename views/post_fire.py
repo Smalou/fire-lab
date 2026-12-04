@@ -22,7 +22,7 @@ from services import analytics, state
 
 state.init()
 s = state.active()
-page_header("Życie po FIRE", "Porównaj strategie wypłat: czy kapitał wystarczy i czy pokryje wymagane wydatki?")
+page_header("Życie po FIRE", "Czy po zakończeniu pracy co miesiąc wystarczy Ci na życie? Porównaj różne sposoby wypłacania pieniędzy z tego samego portfela.")
 ctx = analytics.get_context(s)
 data_badge(ctx)
 if not context_guard(ctx):
@@ -36,56 +36,63 @@ income_ok = ctx.stats["income_available"]
 
 with st.container(border=True):
     c1, c2 = st.columns(2)
+    c1.subheader("Z jaką kwotą zaczynasz?", anchor=False)
+    c2.markdown("**Miesięczne wydatki z planu**")
+    c2.write(f"{fmt_money(target.monthly_spending)} w dzisiejszych złotych · od {s.profile.fire_age} do {s.profile.life_horizon_age} lat")
     cap_opts = ["target", "custom"] + (["mc"] if mc is not None and mc_fresh else [])
     cap_mode = c1.radio("Kapitał na start wypłat", cap_opts, key="ui_cap_mode",
-                        format_func={"target": "Wymagany kapitał FIRE", "custom": "Własna kwota",
+                        format_func={"target": f"Kwota z planu ({fmt_money(target.capital)})", "custom": "Własna kwota",
                                      "mc": f"Mediana majątku w wieku {s.profile.fire_age} lat (Monte Carlo)"}.get)
-    custom_cap = c2.number_input("Własna kwota kapitału (PLN, realnie)", 0.0, 1e10, min(target.capital, 1e10),
-                                 50_000.0, format="%.0f", disabled=cap_mode != "custom",
-                                 key=f"ui_pf_custom_cap_{s.id}")
+    if cap_mode == "custom":
+        custom_cap = c1.number_input("Twoja kwota na start (zł w dzisiejszych cenach)", 0.0, 1e10,
+                                     min(target.capital, 1e10), 50_000.0, format="%.0f", key=f"ui_pf_custom_cap_{s.id}")
 
 with st.form("withdrawal_form"):
-    opts = [x for x in WithdrawalStrategy if income_ok or x != WithdrawalStrategy.INCOME_ONLY]
-    strat = st.segmented_control("Strategia wypłat w scenariuszu", opts, default=ws.strategy if ws.strategy in opts else opts[0],
-                                 format_func=STRATEGY_LABELS.get, required=True)
-    if not income_ok:
-        st.caption(":material/block: Strategia „tylko dochód” jest niedostępna – brak danych o wypłatach dywidend/kuponów w bieżącym źródle.")
-    c1, c2, c3 = st.columns(3)
-    basis = c1.radio("Stała realna wypłata – podstawa", ["rate", "spending"], index=["rate", "spending"].index(ws.constant_basis),
-                     format_func={"rate": "% kapitału w chwili FIRE", "spending": "Wymagane wydatki"}.get,
-                     help="Reguła 4% = stała realna wypłata ustalona jako 4% kapitału w chwili FIRE.")
-    init_rate = c2.select_slider("Początkowa stopa wypłat", RATES, value=min(RATES, key=lambda x: abs(x - ws.initial_rate)),
-                                 format_func=lambda x: fmt_pct(x, 2), help="Dla stałej realnej wypłaty i Guardrails.")
-    pct_rate = c3.select_slider("Stały % portfela (rocznie)", RATES, value=min(RATES, key=lambda x: abs(x - ws.percent_rate)),
-                                format_func=lambda x: fmt_pct(x, 2))
-    c1, c2 = st.columns(2)
-    floor = c1.select_slider("Minimalny akceptowalny poziom wydatków", [round(x / 20, 2) for x in range(10, 21)],
-                             value=nearest([round(x / 20, 2) for x in range(10, 21)], ws.spending_floor_share), format_func=lambda x: fmt_pct(x, 0),
+    floor = st.select_slider("Minimalny akceptowalny poziom wydatków", [round(x / 20, 2) for x in range(10, 21)],
+                             value=nearest([round(x / 20, 2) for x in range(10, 21)], ws.spending_floor_share),
+                             format_func=lambda x: f"{fmt_pct(x, 0)} · {fmt_money(x * target.monthly_spending)}/mies.",
                       help="Wydatki pokryte = konsumpcja ≥ próg × wymagane wydatki w każdym miesiącu po FIRE.")
-    tax = c2.number_input("Efektywny podatek od wypłat (%)", 0.0, 60.0, ws.withdrawal_tax_rate * 100, 1.0,
-                          disabled=s.household.enabled,
-                          help="Uproszczenie: wypłata brutto = netto / (1 − t). Nie jest to model polskiego systemu podatkowego. "
-                               "Przy włączonym majątku i kontach podatki (Belka, 10% z IKZE) liczone są przy każdej sprzedaży, "
-                               "więc to pole jest pomijane.")
-    with st.popover("Parametry Guardrails", icon=":material/tune:"):
-        steps = [round(x / 20, 2) for x in range(1, 13)]
-        g_up = st.select_slider("Górna bariera (+% stopy początkowej)", steps, value=nearest(steps, ws.guardrail_upper),
-                                format_func=lambda x: fmt_pct(x, 0),
-                         help="Gdy bieżąca stopa wypłat > stopa początkowa × (1 + bariera) → cięcie wypłaty.")
-        g_lo = st.select_slider("Dolna bariera (−% stopy początkowej)", steps, value=nearest(steps, ws.guardrail_lower),
-                                format_func=lambda x: fmt_pct(x, 0))
-        g_adj = st.select_slider("Wielkość korekty wypłaty", steps[:6], value=min(steps[:6], key=lambda x: abs(x - ws.guardrail_adjustment)),
-                                 format_func=lambda x: fmt_pct(x, 0))
-    st.markdown("**Dodatkowe źródła dochodu po FIRE** (wspólne z Planerem FIRE)")
-    inc_df = pd.DataFrame([{"Aktywne": i.enabled, "Nazwa": i.name, "Kwota miesięczna (PLN)": i.monthly_amount,
-                            "Od wieku": i.start_age, "Do wieku": i.end_age} for i in s.fire.incomes],
-                          columns=["Aktywne", "Nazwa", "Kwota miesięczna (PLN)", "Od wieku", "Do wieku"]).astype({"Do wieku": "float64"})
-    inc_edit = st.data_editor(inc_df, num_rows="dynamic", hide_index=True, width="stretch", key="ui_pf_incomes",
-                              column_config={"Aktywne": st.column_config.CheckboxColumn(default=True),
-                                             "Nazwa": st.column_config.TextColumn(default="Praca w niepełnym wymiarze"),
-                                             "Kwota miesięczna (PLN)": st.column_config.NumberColumn(min_value=0, step=100, default=0),
-                                             "Od wieku": st.column_config.NumberColumn(min_value=0, max_value=120, default=s.profile.fire_age),
-                                             "Do wieku": st.column_config.NumberColumn(min_value=0, max_value=120)})
+    st.caption("Próg 100% oznacza pełny budżet w każdym miesiącu. Przy 80% dopuszczasz wydatki mniejsze o jedną piątą.")
+    with st.expander("Reguły wypłat i podatki"):
+        st.caption("Zawsze porównujemy wszystkie dostępne reguły na tych samych symulacjach rynku. Tutaj wybierasz również regułę zapisywaną w scenariuszu.")
+        opts = [x for x in WithdrawalStrategy if income_ok or x != WithdrawalStrategy.INCOME_ONLY]
+        strat = st.segmented_control("Strategia wypłat w scenariuszu", opts, default=ws.strategy if ws.strategy in opts else opts[0],
+                                     format_func=STRATEGY_LABELS.get, required=True)
+        if not income_ok:
+            st.caption(":material/block: Strategia „tylko dochód” jest niedostępna – brak danych o wypłatach dywidend/kuponów w bieżącym źródle.")
+        c1, c2, c3 = st.columns(3)
+        basis = c1.radio("Stała realna wypłata – podstawa", ["rate", "spending"], index=["rate", "spending"].index(ws.constant_basis),
+                         format_func={"rate": "% kapitału w chwili FIRE", "spending": "Wymagane wydatki"}.get,
+                         help="Reguła 4% = stała realna wypłata ustalona jako 4% kapitału w chwili FIRE.")
+        init_rate = c2.select_slider("Początkowa stopa wypłat", RATES, value=min(RATES, key=lambda x: abs(x - ws.initial_rate)),
+                                     format_func=lambda x: fmt_pct(x, 2), help="Dla stałej realnej wypłaty i Guardrails.")
+        pct_rate = c3.select_slider("Stały % portfela (rocznie)", RATES, value=min(RATES, key=lambda x: abs(x - ws.percent_rate)),
+                                    format_func=lambda x: fmt_pct(x, 2))
+        tax = st.number_input("Efektywny podatek od wypłat (%)", 0.0, 60.0, ws.withdrawal_tax_rate * 100, 1.0,
+                              disabled=s.household.enabled,
+                              help="Uproszczenie: wypłata brutto = netto / (1 − t). Nie jest to model polskiego systemu podatkowego. "
+                                   "Przy włączonym majątku i kontach podatki (Belka, 10% z IKZE) liczone są przy każdej sprzedaży, "
+                                   "więc to pole jest pomijane.")
+        with st.popover("Parametry Guardrails", icon=":material/tune:"):
+            steps = [round(x / 20, 2) for x in range(1, 13)]
+            g_up = st.select_slider("Górna bariera (+% stopy początkowej)", steps, value=nearest(steps, ws.guardrail_upper),
+                                    format_func=lambda x: fmt_pct(x, 0),
+                             help="Gdy bieżąca stopa wypłat > stopa początkowa × (1 + bariera) → cięcie wypłaty.")
+            g_lo = st.select_slider("Dolna bariera (−% stopy początkowej)", steps, value=nearest(steps, ws.guardrail_lower),
+                                    format_func=lambda x: fmt_pct(x, 0))
+            g_adj = st.select_slider("Wielkość korekty wypłaty", steps[:6], value=min(steps[:6], key=lambda x: abs(x - ws.guardrail_adjustment)),
+                                     format_func=lambda x: fmt_pct(x, 0))
+    with st.expander("Dodatkowe dochody, np. emerytura lub praca"):
+        st.caption("Zmiany dochodów zapisują się również w Planerze FIRE.")
+        inc_df = pd.DataFrame([{"Aktywne": i.enabled, "Nazwa": i.name, "Kwota miesięczna (PLN)": i.monthly_amount,
+                                "Od wieku": i.start_age, "Do wieku": i.end_age} for i in s.fire.incomes],
+                              columns=["Aktywne", "Nazwa", "Kwota miesięczna (PLN)", "Od wieku", "Do wieku"]).astype({"Do wieku": "float64"})
+        inc_edit = st.data_editor(inc_df, num_rows="dynamic", hide_index=True, width="stretch", key="ui_pf_incomes",
+                                  column_config={"Aktywne": st.column_config.CheckboxColumn(default=True),
+                                                 "Nazwa": st.column_config.TextColumn(default="Praca w niepełnym wymiarze"),
+                                                 "Kwota miesięczna (PLN)": st.column_config.NumberColumn(min_value=0, step=100, default=0),
+                                                 "Od wieku": st.column_config.NumberColumn(min_value=0, max_value=120, default=s.profile.fire_age),
+                                                 "Do wieku": st.column_config.NumberColumn(min_value=0, max_value=120)})
     run = st.form_submit_button("Zapisz i porównaj strategie", type="primary", icon=":material/play_arrow:")
 
 if run:
@@ -120,11 +127,10 @@ if run:
     st.toast("Zapisano ustawienia i wyniki dekumulacji.", icon=":material/check_circle:")
 
 res, fresh, at = state.get_result(s, "decumulation")
-if res is None:
-    st.info("Ustaw parametry i uruchom porównanie strategii wypłat. Wszystkie strategie są testowane na tych samych ścieżkach "
-            "losowych (common random numbers), więc różnice wynikają wyłącznie z reguły wypłat.", icon=":material/info:")
-else:
+if res is not None:
     stale_notice(at, fresh)
+    st.subheader("Które wypłaty pokryły miesięczny budżet?", anchor=False)
+    st.write("Najpierw porównaj, w ilu symulacjach wystarczyło na minimalne wydatki w każdym miesiącu. Pieniądze mogą zostać na koncie nawet wtedy, gdy wypłaty są za małe na życie.")
     variants = res["variants"]
     st.caption(f"Kapitał na start: **{fmt_money(res['start_capital'])}** · wymagane wydatki: {fmt_money(res['required_spending'])}/mies. · "
                f"{fmt_num(res['n_paths'])} ścieżek · wiek {s.profile.fire_age}–{s.profile.life_horizon_age}")
@@ -144,16 +150,16 @@ else:
     shown = polish_frame(tab, money=["Mediana majątku końcowego", "Łączne wypłaty (mediana)"],
                          pct=["Zmienność konsumpcji", "Największy spadek wydatków (mediana)", "Największy spadek wydatków (P95)"],
                          age=["Mediana wieku wyczerpania"])
-    st.dataframe(shown, hide_index=True, width="stretch", column_config={
-        "P(niewyczerpania)": st.column_config.ProgressColumn(min_value=0, max_value=1, format="percent",
+    detailed = st.toggle("Pokaż wszystkie miary wypłat", key="ui_pf_full_metrics")
+    columns = list(shown.columns) if detailed else ["Strategia", "P(pokrycia wydatków)", "P(niewyczerpania)", "Mediana majątku końcowego"]
+    st.dataframe(shown, column_order=columns, hide_index=True, width="stretch", column_config={
+        "P(niewyczerpania)": st.column_config.ProgressColumn("Kapitał wystarczył do końca", min_value=0, max_value=1, format="percent",
                                                             help="Portfel nie spada do zera przed końcem horyzontu."),
-        "P(pokrycia wydatków)": st.column_config.ProgressColumn(min_value=0, max_value=1, format="percent",
+        "P(pokrycia wydatków)": st.column_config.ProgressColumn("Wydatki pokryte co miesiąc", min_value=0, max_value=1, format="percent",
                                                                help="Konsumpcja (wypłata + inne dochody) ≥ progu w każdym miesiącu."),
         "Mediana wieku wyczerpania": st.column_config.TextColumn(help="Wśród ścieżek, na których kapitał się wyczerpał."),
         "Zmienność konsumpcji": st.column_config.TextColumn(help="Odchylenie std. rocznych zmian realnej konsumpcji (mediana ścieżek)."),
     })
-    st.info("Sukces ≠ dodatni kapitał. Stały % portfela praktycznie nigdy nie wyczerpuje kapitału, ale może nie pokryć wymaganych "
-            "wydatków. Oceniaj łącznie: P(niewyczerpania), P(pokrycia wydatków) i stabilność konsumpcji.", icon=":material/lightbulb:")
     st.download_button("Porównanie strategii (CSV)", tab.to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig"),
                        "fire_lab_strategie_wyplat.csv", "text/csv", icon=":material/download:")
 
@@ -161,15 +167,15 @@ else:
     v = variants[pick]
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        kpi("P(niewyczerpania)", fmt_pct(v["summary"]["p_not_depleted"], 1))
+        kpi("Kapitał wystarczył do końca", fmt_pct(v["summary"]["p_not_depleted"], 1))
     with c2:
-        kpi("P(pokrycia wydatków)", fmt_pct(v["summary"]["p_spending_covered"], 1))
+        kpi("Wydatki pokryte co miesiąc", fmt_pct(v["summary"]["p_spending_covered"], 1))
     with c3:
         kpi("Mediana majątku końcowego", fmt_money(v["summary"]["median_terminal_wealth"], compact=True))
     with c4:
         kpi("Największy spadek wydatków", fmt_pct(v["summary"]["median_max_cut"], 1), delta=f"P95: {fmt_pct(v['summary']['p95_max_cut'], 0)}",
             delta_color="off", help="Największy spadek realnych rocznych wydatków od wcześniejszego maksimum (mediana ścieżek).")
-    t1, t2, t3 = st.tabs([":material/ssid_chart: Majątek", ":material/shopping_cart: Konsumpcja", ":material/hourglass_bottom: Wyczerpanie"])
+    t1, t2, t3 = st.tabs([":material/ssid_chart: Majątek", ":material/shopping_cart: Pieniądze na życie", ":material/hourglass_bottom: Kiedy zabrakło pieniędzy"])
     with t1:
         show_chart(fan_chart(v["ages"], v["wealth_percentiles"], None, None), key="pf_fan", config={"displaylogo": False})
     with t2:
@@ -198,11 +204,6 @@ else:
         st.latex(r"W_t^{stała} = r_0\,V_0 \;\;(\text{realnie}), \qquad W_t^{\%} = p\,V_t, \qquad W^{GR}_{t} = W_{t-1}\cdot\begin{cases}1-a & \text{gdy } W/V > r_0(1+u)\\ 1+a & \text{gdy } W/V < r_0(1-l)\end{cases}")
 
 # ------------------------------------------------------------------ Sequence of Returns Risk
-st.divider()
-st.subheader("Eksperyment: Sequence of Returns Risk", anchor=False)
-st.caption("Te same stopy zwrotu w innej kolejności dają ten sam wynik bez wypłat – ale zupełnie inny, gdy regularnie wypłacasz kapitał.")
-
-
 @st.fragment
 def sequence_experiment() -> None:
     mode = st.segmented_control("Tryb", ["crash", "hist"], default="crash", required=True, key="ui_sorr_mode",
@@ -253,4 +254,6 @@ def sequence_experiment() -> None:
     st.caption("Wypłata na początku roku, potem stopa zwrotu roku. Bez wypłat majątek końcowy jest identyczny dla każdej kolejności.")
 
 
-sequence_experiment()
+with st.expander("Eksperyment dodatkowy · Co jeśli krach nastąpi tuż po zakończeniu pracy?"):
+    st.caption("Porównaj te same lata zysków i strat w różnej kolejności. Zobacz, jak moment spadku wpływa na oszczędności przy regularnych wypłatach.")
+    sequence_experiment()
