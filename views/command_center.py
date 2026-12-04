@@ -174,9 +174,9 @@ st.markdown("**Szczegółowe analizy**")
 nav = [
     ("views/planner.py", "Planer FIRE", ICONS["planner"], "Cel, tryb FIRE, zdarzenia finansowe"),
     ("views/portfolio_builder.py", "Konstruktor portfela", ICONS["portfolio"], "Granica efektywna, Risk Parity, CAPM"),
-    ("views/strategy_lab.py", "Laboratorium strategii", ICONS["strategy"], "Backtest walk-forward"),
-    ("views/risk_lab.py", "Laboratorium ryzyka", ICONS["risk"], "Monte Carlo, VaR, stres testy"),
-    ("views/post_fire.py", "Życie po FIRE", ICONS["post_fire"], "Strategie wypłat, ryzyko sekwencji"),
+    ("views/strategy_lab.py", "Laboratorium strategii", ICONS["strategy"], "Jak zmieniała się wartość wpłat?"),
+    ("views/risk_lab.py", "Laboratorium ryzyka", ICONS["risk"], "W ilu symulacjach plan się powiódł?"),
+    ("views/post_fire.py", "Życie po FIRE", ICONS["post_fire"], "Czy po zakończeniu pracy wystarczy na życie?"),
     ("views/scenarios.py", "Porównywarka scenariuszy", ICONS["scenarios"], "Warianty planu i kompromisy"),
 ]
 cols = st.columns(3)

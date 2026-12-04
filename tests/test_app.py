@@ -58,12 +58,12 @@ def test_full_workflow(app):
     app.switch_page("views/planner.py").run()
     _ok(_click(app, "Zatwierdź parametry planu"))
     app.switch_page("views/strategy_lab.py").run()
-    _ok(_click(app, "Uruchom backtest"))
+    _ok(_click(app, "Porównaj strategie na danych z przeszłości"))
     assert app.dataframe, "brak tabeli wyników backtestu"
     app.switch_page("views/risk_lab.py").run()
-    _ok(_click(app, "Uruchom symulację Monte Carlo"))
+    _ok(_click(app, "Sprawdź szanse planu"))
     vals = {m.label: m.value for m in app.metric}
-    assert vals["P(utrzymania kapitału)"].endswith("%")
+    assert vals["Pieniądze wystarczyły do końca"].endswith("%")
     app.switch_page("views/post_fire.py").run()
     _ok(_click(app, "Zapisz i porównaj strategie"))
     app.switch_page("views/command_center.py").run()
@@ -84,7 +84,7 @@ def test_portfolio_change_marks_results_stale(app):
 
 def test_presentation_toggle_does_not_invalidate(app):
     app.switch_page("views/risk_lab.py").run()
-    _ok(_click(app, "Uruchom symulację Monte Carlo"))
+    _ok(_click(app, "Sprawdź szanse planu"))
     app.switch_page("views/planner.py").run()
     app.toggle(key="ui_planner_nominal").set_value(True).run()
     _ok(app)
@@ -105,7 +105,7 @@ def test_custom_capital_is_used_on_first_decumulation_run():
     at = AppTest.from_file(APP, default_timeout=300).run().switch_page("views/post_fire.py").run()
     sid = at.session_state[state.ACTIVE]
     key = f"ui_pf_custom_cap_{sid}"
-    assert at.number_input(key=key).disabled
+    assert key not in [w.key for w in at.number_input]
     at.radio(key="ui_cap_mode").set_value("custom").run()
     assert not at.number_input(key=key).disabled
     at.number_input(key=key).set_value(432_100.0)
@@ -142,7 +142,7 @@ def test_household_scenario_end_to_end():
     assert any("Obligacje skarbowe – średnia roczna stopa zwrotu" in m.value for m in at.markdown)
     assert any("Obligacje EDO · Małżonek" in str(df.value.values) for df in at.dataframe)
     at.switch_page("views/risk_lab.py").run()
-    _ok(_click(at, "Uruchom symulację Monte Carlo"))
+    _ok(_click(at, "Sprawdź szanse planu"))
     vals = {m.label: m.value for m in at.metric}
     assert "P(luki płynnościowej)" in vals
     at.switch_page("views/post_fire.py").run()
@@ -164,7 +164,7 @@ def test_backtest_adjusts_window_to_58_common_months(monkeypatch):
     at.switch_page("views/strategy_lab.py").run()
     window = next(w for w in at.number_input if w.label == "Okno estymacji (mies.)")
     assert window.value == window.max == 46
-    _ok(_click(at, "Uruchom backtest"))
+    _ok(_click(at, "Porównaj strategie na danych z przeszłości"))
     sid = at.session_state[state.ACTIVE]
     payload = at.session_state[state.RESULTS][(sid, "backtest")]["data"]
     assert not payload["errors"] and len(payload["results"]) == 8

@@ -17,7 +17,7 @@ from services import analytics, catalog, state
 
 state.init()
 s = state.active()
-page_header("Laboratorium strategii", "Historyczny backtest strategii z wpłatami, kosztami i estymacją wyłącznie na danych z przeszłości.")
+page_header("Laboratorium strategii", "Ile pieniędzy zostałoby na koniec wybranego okresu przy różnych sposobach inwestowania? Porównaj te same wpłaty i ten sam okres na danych z wybranego źródła.")
 ctx = analytics.get_context(s)
 data_badge(ctx)
 if not context_guard(ctx):
@@ -28,21 +28,6 @@ assets = ctx.assets
 REBAL = {"none": "Brak", "monthly": "Miesięcznie", "quarterly": "Kwartalnie", "semiannual": "Półrocznie", "annual": "Rocznie"}
 default_strats = st.session_state.get("ui_bt_strategies_saved", list(STRATEGY_LABELS))
 
-with st.expander("Prowizje i prowadzenie rachunku u brokerów", icon=":material/receipt_long:"):
-    st.caption("Zwykły rachunek dla osoby fizycznej i zlecenia internetowe na akcje GPW. Stan na 4 grudnia 2026 r.")
-    st.markdown(
-        "| Broker | Prowizja od zlecenia | Prowadzenie rachunku |\n"
-        "| --- | --- | --- |\n"
-        "| [XTB Standard](https://www.xtb.com/pl/centrum-pomocy/oplaty-i-platnosci-3/oplaty-i-prowizje-w-xtb) | "
-        "0% do 100 000 EUR miesięcznego obrotu, potem 0,20% (min. 10 EUR) | 0 zł. W określonych przypadkach 10 EUR/mies. za brak aktywności |\n"
-        "| [mBank eMakler](https://www.mbank.pl/indywidualny/inwestycje/gielda/emakler/) | 0,39% (min. 5 zł) | "
-        "0 zł przy zgodzie na komunikację elektroniczną, w pozostałych przypadkach 50 zł/rok |\n"
-        "| [Bossa (DM BOŚ)](https://bossa.pl/oferta/oplaty-i-prowizje) | 0,38% (min. 5 zł) | "
-        "0 zł z pełnym dostępem elektronicznym, w pozostałych przypadkach 5 zł/mies. |"
-    )
-    st.caption("Backtest korzysta ze stawki procentowej wpisanej w formularzu. Progi obrotu, minima od zlecenia "
-               "i opłaty za prowadzenie rachunku nie są automatycznie naliczane.")
-
 history_months = len(ctx.returns.dropna(how="any"))
 max_window = min(240, history_months - MIN_TEST_MONTHS)
 if max_window < 12:
@@ -50,34 +35,52 @@ if max_window < 12:
                f"{12 + MIN_TEST_MONTHS} mies. Wydłuż okres analizy w ustawieniach danych.")
     st.stop()
 default_window = min(bt.estimation_months, max_window)
-if default_window < bt.estimation_months:
-    st.info(f"Dostępna historia obejmuje {history_months} mies. Proponowane okno estymacji to {default_window} mies. "
-            f"zamiast {bt.estimation_months}. Pozostaje {history_months - default_window} mies. na test wszystkich strategii. "
-            "Możesz skrócić okno, aby wydłużyć test.")
-
 with st.form("backtest_form"):
-    strategies = st.multiselect("Strategie do porównania", list(STRATEGY_LABELS), default=default_strats,
-                                format_func=STRATEGY_LABELS.get)
-    c1, c2, c3 = st.columns([2, 1, 1])
-    rebalance = c1.segmented_control("Rebalancing", list(REBAL), default=bt.rebalance, format_func=REBAL.get, required=True,
-                                     help="Dotyczy strategii z rebalancingiem. Buy & Hold nigdy nie rebalansuje.")
-    initial = c2.number_input("Inwestycja początkowa (PLN)", 0.0, 1e9, bt.initial_investment, 10_000.0, format="%.0f")
-    monthly = c3.number_input("Wpłata miesięczna (PLN)", 0.0, 1e7, bt.monthly_contribution, 500.0, format="%.0f")
-    c1, c2, c3, c4 = st.columns(4)
-    commission = c1.number_input("Prowizja (% obrotu)", 0.0, 5.0, bt.commission_rate * 100, 0.01, format="%.2f")
-    spread = c2.number_input("Koszt obrotu / spread (pb)", 0.0, 500.0, bt.spread_bps, 1.0,
-                             help="Punkty bazowe (1 pb = 0,01%) od wartości transakcji.")
-    est_m = c3.number_input("Okno estymacji (mies.)", 12, max_window, default_window, 1,
-                      help="Strategie optymalizowane estymują parametry na tym kroczącym oknie. Okres rozgrzewki jest wspólny dla wszystkich strategii.")
-    bench = c4.selectbox("Benchmark", assets, index=assets.index(s.market.benchmark) if s.market.benchmark in assets else 0,
-                         format_func=catalog.short_name)
+    st.subheader("Ile chcesz inwestować?", anchor=False)
     c1, c2 = st.columns(2)
-    shares = [round(x / 20, 2) for x in range(21)]
-    g0 = c1.select_slider("Glide Path: udział akcji na starcie", shares, value=nearest(shares, bt.glide_start_equity),
-                          format_func=lambda x: fmt_pct(x, 0))
-    g1 = c2.select_slider("Glide Path: udział akcji na końcu", shares, value=nearest(shares, bt.glide_end_equity),
-                          format_func=lambda x: fmt_pct(x, 0))
-    run = st.form_submit_button("Uruchom backtest", type="primary", icon=":material/play_arrow:")
+    initial = c1.number_input("Kwota na start (zł)", 0.0, 1e9, bt.initial_investment, 10_000.0, format="%.0f")
+    monthly = c2.number_input("Miesięczna wpłata (zł)", 0.0, 1e7, bt.monthly_contribution, 500.0, format="%.0f")
+    with st.expander("Wybór strategii i częstotliwość zmian portfela"):
+        strategies = st.multiselect("Strategie do porównania", list(STRATEGY_LABELS), default=default_strats,
+                                    format_func=STRATEGY_LABELS.get)
+        rebalance = st.selectbox("Jak często przywracać docelowe proporcje portfela?", list(REBAL),
+                                 index=list(REBAL).index(bt.rebalance), format_func=REBAL.get,
+                                 help="Strategia Kup i trzymaj zachowuje zakupione aktywa bez takich korekt.")
+    with st.expander("Koszty, okres obliczeń i punkt odniesienia"):
+        if default_window < bt.estimation_months:
+            st.caption(f"Przy tej historii proponujemy {default_window} mies. na ustalenie strategii, aby zostało "
+                       f"{history_months - default_window} mies. na porównanie. Możesz skrócić okno poniżej.")
+        c1, c2, c3, c4 = st.columns(4)
+        commission = c1.number_input("Prowizja (% obrotu)", 0.0, 5.0, bt.commission_rate * 100, 0.01, format="%.2f")
+        spread = c2.number_input("Koszt obrotu / spread (pb)", 0.0, 500.0, bt.spread_bps, 1.0,
+                                 help="Punkty bazowe (1 pb = 0,01%) od wartości transakcji.")
+        st.caption(f"Dostępne dane obejmują {history_months} mies. Pierwsze miesiące służą do ustalenia strategii, a pozostałe do porównania wyników.")
+        est_m = c3.number_input("Okno estymacji (mies.)", 12, max_window, default_window, 1,
+                          help="Strategie optymalizowane estymują parametry na tym kroczącym oknie. Okres rozgrzewki jest wspólny dla wszystkich strategii.")
+        bench = c4.selectbox("Benchmark", assets, index=assets.index(s.market.benchmark) if s.market.benchmark in assets else 0,
+                             format_func=catalog.short_name)
+        c1, c2 = st.columns(2)
+        shares = [round(x / 20, 2) for x in range(21)]
+        g0 = c1.select_slider("Glide Path: udział akcji na starcie", shares, value=nearest(shares, bt.glide_start_equity),
+                              format_func=lambda x: fmt_pct(x, 0))
+        g1 = c2.select_slider("Glide Path: udział akcji na końcu", shares, value=nearest(shares, bt.glide_end_equity),
+                              format_func=lambda x: fmt_pct(x, 0))
+    with st.expander("Prowizje i prowadzenie rachunku u brokerów", icon=":material/receipt_long:"):
+        st.caption("Zwykły rachunek dla osoby fizycznej i zlecenia internetowe na akcje GPW. Stan na 4 grudnia 2026 r.")
+        st.markdown(
+            "| Broker | Prowizja od zlecenia | Prowadzenie rachunku |\n"
+            "| --- | --- | --- |\n"
+            "| [XTB Standard](https://www.xtb.com/pl/centrum-pomocy/oplaty-i-platnosci-3/oplaty-i-prowizje-w-xtb) | "
+            "0% do 100 000 EUR miesięcznego obrotu, potem 0,20% (min. 10 EUR) | 0 zł. W określonych przypadkach 10 EUR/mies. za brak aktywności |\n"
+            "| [mBank eMakler](https://www.mbank.pl/indywidualny/inwestycje/gielda/emakler/) | 0,39% (min. 5 zł) | "
+            "0 zł przy zgodzie na komunikację elektroniczną, w pozostałych przypadkach 50 zł/rok |\n"
+            "| [Bossa (DM BOŚ)](https://bossa.pl/oferta/oplaty-i-prowizje) | 0,38% (min. 5 zł) | "
+            "0 zł z pełnym dostępem elektronicznym, w pozostałych przypadkach 5 zł/mies. |"
+        )
+        st.caption("Backtest korzysta ze stawki procentowej wpisanej w formularzu. Progi obrotu, minima od zlecenia "
+                   "i opłaty za prowadzenie rachunku nie są automatycznie naliczane.")
+
+    run = st.form_submit_button("Porównaj strategie na danych z przeszłości", type="primary", icon=":material/play_arrow:")
 
 if run:
     if not strategies:
@@ -111,8 +114,6 @@ if run:
 
 payload, fresh, at = state.get_result(s, "backtest")
 if payload is None:
-    st.info("Ustaw parametry i uruchom backtest. Strategie Minimum Variance, Maximum Sharpe i Risk Parity są estymowane "
-            "krocząco (walk-forward) – każda decyzja wykorzystuje wyłącznie dane sprzed jej podjęcia.", icon=":material/info:")
     st.stop()
 stale_notice(at, fresh)
 results = payload["results"]
@@ -163,17 +164,21 @@ st.subheader("Porównanie strategii", anchor=False)
 display = polish_frame(table.drop(columns=["key"]), money=MONEY, pct=PCTS, num=RATIOS)
 cfg = {c: st.column_config.TextColumn(c, help=h) for c, h in HELP.items()}
 cfg["Krzywa"] = st.column_config.LineChartColumn("Indeks TWR")
+full_metrics = st.toggle("Pokaż wszystkie wskaźniki finansowe", key="ui_bt_full_metrics")
+columns = list(display.columns) if full_metrics else ["Strategia", "Wpłaty", "Wartość końcowa", "Zysk inwestycyjny", "Max DD"]
+cfg["Max DD"] = st.column_config.TextColumn("Największy spadek od szczytu", help=HELP["Max DD"])
+st.write("Porównaj sumę wpłat z wartością końcową. Ostatnia z podstawowych kolumn pokazuje największy spadek wyniku inwestycyjnego od wcześniejszego szczytu.")
 sel = st.dataframe(display, hide_index=True, width="stretch", on_select="rerun", selection_mode="multi-row",
-                   key="ui_bt_table", column_config=cfg)
+                   key="ui_bt_table", column_order=columns, column_config=cfg)
 picked = [table.iloc[i]["key"] for i in (sel.selection.rows if sel and sel.selection else [])] or list(results)
 st.caption("Zaznacz wiersze, aby zawęzić wykresy do wybranych strategii.")
 
 colors = {k: series_color(i) for i, k in enumerate(results)}
-t_eq, t_dd, t_roll, t_heat, t_w = st.tabs([":material/show_chart: Krzywa kapitału", ":material/water: Obsunięcia",
+t_eq, t_dd, t_roll, t_heat, t_w = st.tabs([":material/show_chart: Wartość w czasie", ":material/water: Spadki od szczytu",
                                           ":material/timeline: Wskaźniki kroczące", ":material/calendar_month: Stopy miesięczne",
                                           ":material/stacked_line_chart: Wagi w czasie"])
 with t_eq:
-    view = st.segmented_control("Widok", ["twr", "value"], default="twr", required=True, key="ui_bt_view",
+    view = st.segmented_control("Widok", ["twr", "value"], default="value", required=True, key="ui_bt_view",
                                 format_func={"twr": "Wynik inwestycyjny (indeks TWR = 100)", "value": "Wartość portfela z wpłatami"}.get)
     fig = go.Figure()
     for k in picked:
