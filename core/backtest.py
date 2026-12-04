@@ -22,6 +22,8 @@ from core.models import BacktestSettings, OptimizationMethod
 from core.portfolio import estimate_moments, optimize_portfolio
 from core.returns import annual_to_monthly
 
+MIN_TEST_MONTHS = 12
+
 STRATEGY_LABELS: dict[str, str] = {
     "buy_hold": "Kup i trzymaj (Buy & Hold)",
     "scenario": "Portfel scenariusza (rebalancing)",
@@ -144,9 +146,9 @@ def run_backtest(
     assets = list(data.columns)
     T = len(data)
     t0 = settings.estimation_months if start_index is None else start_index
-    if T - t0 < 12:
+    if T - t0 < MIN_TEST_MONTHS:
         raise ValueError(
-            f"Za krótka historia: {T} mies. danych, z czego {t0} mies. to okres estymacji. Potrzeba co najmniej 12 mies. testu."
+            f"Za krótka historia: {T} mies. danych, z czego {t0} mies. to okres estymacji. Potrzeba co najmniej {MIN_TEST_MONTHS} mies. testu."
         )
     rule = DecisionRule(strategy, assets, classes, scenario_weights, settings, rf, min_w, max_w, allow_short, cov_method, T, t0)
     step = REBALANCE_STEP[settings.rebalance]

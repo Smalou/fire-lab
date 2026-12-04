@@ -11,7 +11,7 @@ from components.charts import heatmap, lines, show_chart
 from components.formatting import nearest, fmt_money, fmt_num, fmt_pct, polish_frame
 from components.layout import context_guard, data_badge, page_header, stale_notice
 from components.theme import GREY, NAVY, NEUTRAL_MID, RED, TEAL, hex_to_rgba, series_color, style
-from core.backtest import ESTIMATED, STRATEGY_LABELS
+from core.backtest import ESTIMATED, MIN_TEST_MONTHS, STRATEGY_LABELS
 from core.metrics import drawdown_series, monthly_return_table, rolling_sharpe, rolling_volatility
 from services import analytics, catalog, state
 
@@ -28,6 +28,33 @@ assets = ctx.assets
 REBAL = {"none": "Brak", "monthly": "Miesięcznie", "quarterly": "Kwartalnie", "semiannual": "Półrocznie", "annual": "Rocznie"}
 default_strats = st.session_state.get("ui_bt_strategies_saved", list(STRATEGY_LABELS))
 
+with st.expander("Prowizje i prowadzenie rachunku u brokerów", icon=":material/receipt_long:"):
+    st.caption("Zwykły rachunek dla osoby fizycznej i zlecenia internetowe na akcje GPW. Stan na 4 grudnia 2026 r.")
+    st.markdown(
+        "| Broker | Prowizja od zlecenia | Prowadzenie rachunku |\n"
+        "| --- | --- | --- |\n"
+        "| [XTB Standard](https://www.xtb.com/pl/centrum-pomocy/oplaty-i-platnosci-3/oplaty-i-prowizje-w-xtb) | "
+        "0% do 100 000 EUR miesięcznego obrotu, potem 0,20% (min. 10 EUR) | 0 zł. W określonych przypadkach 10 EUR/mies. za brak aktywności |\n"
+        "| [mBank eMakler](https://www.mbank.pl/indywidualny/inwestycje/gielda/emakler/) | 0,39% (min. 5 zł) | "
+        "0 zł przy zgodzie na komunikację elektroniczną, w pozostałych przypadkach 50 zł/rok |\n"
+        "| [Bossa (DM BOŚ)](https://bossa.pl/oferta/oplaty-i-prowizje) | 0,38% (min. 5 zł) | "
+        "0 zł z pełnym dostępem elektronicznym, w pozostałych przypadkach 5 zł/mies. |"
+    )
+    st.caption("Backtest korzysta ze stawki procentowej wpisanej w formularzu. Progi obrotu, minima od zlecenia "
+               "i opłaty za prowadzenie rachunku nie są automatycznie naliczane.")
+
+history_months = len(ctx.returns.dropna(how="any"))
+max_window = min(240, history_months - MIN_TEST_MONTHS)
+if max_window < 12:
+    st.warning(f"Wspólna historia obejmuje {history_months} mies. Do porównania potrzeba co najmniej "
+               f"{12 + MIN_TEST_MONTHS} mies. Wydłuż okres analizy w ustawieniach danych.")
+    st.stop()
+default_window = min(bt.estimation_months, max_window)
+if default_window < bt.estimation_months:
+    st.info(f"Dostępna historia obejmuje {history_months} mies. Proponowane okno estymacji to {default_window} mies. "
+            f"zamiast {bt.estimation_months}. Pozostaje {history_months - default_window} mies. na test wszystkich strategii. "
+            "Możesz skrócić okno, aby wydłużyć test.")
+
 with st.form("backtest_form"):
     strategies = st.multiselect("Strategie do porównania", list(STRATEGY_LABELS), default=default_strats,
                                 format_func=STRATEGY_LABELS.get)
@@ -40,7 +67,7 @@ with st.form("backtest_form"):
     commission = c1.number_input("Prowizja (% obrotu)", 0.0, 5.0, bt.commission_rate * 100, 0.01, format="%.2f")
     spread = c2.number_input("Koszt obrotu / spread (pb)", 0.0, 500.0, bt.spread_bps, 1.0,
                              help="Punkty bazowe (1 pb = 0,01%) od wartości transakcji.")
-    est_m = c3.slider("Okno estymacji (mies.)", 12, 120, bt.estimation_months, 6,
+    est_m = c3.number_input("Okno estymacji (mies.)", 12, max_window, default_window, 1,
                       help="Strategie optymalizowane estymują parametry na tym kroczącym oknie. Okres rozgrzewki jest wspólny dla wszystkich strategii.")
     bench = c4.selectbox("Benchmark", assets, index=assets.index(s.market.benchmark) if s.market.benchmark in assets else 0,
                          format_func=catalog.short_name)
@@ -184,7 +211,7 @@ with t_roll:
     with c2:
         st.markdown("**Sharpe kroczący (36 mies.)**")
         if sh_df.empty:
-            st.info("Za krótki okres testu dla okna 36 miesięcy.")
+            st.info("Wykres Sharpe’a wymaga 36 mies. wyników. Skróć okno estymacji lub wydłuż historię danych.")
         else:
             show_chart(lines(sh_df, "Sharpe Ratio", colors=[colors[k] for k in picked]), key="bt_rsh",
                             config={"displaylogo": False})

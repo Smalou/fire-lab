@@ -225,7 +225,7 @@ def prepare_monthly(
 
 
 def load_yfinance(assets: list[str], base: str, start=None, end=None, *, store=None, downloader=None,
-                  force: bool = False) -> MarketData:
+                  force: bool = False, custom_currencies: dict[str, str] | None = None) -> MarketData:
     """Yahoo Finance data served from the local SQLite store, refreshed incrementally.
 
     New tickers are downloaded in full, known ones only from their last stored day. If Yahoo
@@ -233,7 +233,7 @@ def load_yfinance(assets: list[str], base: str, start=None, end=None, *, store=N
     """
     from services.price_store import PriceStore  # local import: price_store must not depend on this module
 
-    currencies = catalog.currencies_for(assets, base)
+    currencies = catalog.currencies_for(assets, base, custom_currencies)
     fx_needed = sorted({catalog.fx_ticker(c, base) for c in currencies.values() if c != base})
     tickers = assets + fx_needed
     store = store or PriceStore()

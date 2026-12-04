@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -17,11 +19,12 @@ from components.theme import (ASSET_CLASS_COLORS, BLUE, GREEN, GREY, NAVY, NEUTR
                               hex_to_rgba, style)
 from core import portfolio as pf
 from core.accounts import oki_qualifying_share
-from core.models import OptimizationMethod
+from core.models import CustomTicker, OptimizationMethod
 from components import preset_ui
 from components.theme import ICONS
 from services import analytics, catalog, state
 from services import wizard as wz
+from services.market_data import DataUnavailableError
 
 state.init()
 s = state.active()
@@ -53,6 +56,10 @@ if source == "csv" and ds:
 else:
     options = [i.id for i in catalog.instruments(source)]
     option_class = {i.id: i.asset_class for i in catalog.instruments(source)}
+    if source == "yfinance":
+        custom = {symbol: item.asset_class for symbol, item in s.market.custom_tickers.items() if not catalog.get(symbol)}
+        options.extend(custom)
+        option_class.update(custom)
 
 # ------------------------------------------------------------------ 0. ready-made starting portfolios
 PRESETS = list(wz.RISK_PROFILES)
@@ -123,6 +130,41 @@ with st.container(border=True):
         st.caption("Konfigurowalny katalog (data/instruments.json). Daty notowań orientacyjne – faktyczną historię aplikacja "
                    "sprawdza po pobraniu danych. Katalog obejmuje wyłącznie instrumenty istniejące dziś (survivorship bias).")
         st.dataframe(catalog.catalog_frame(None if source == "csv" else source), hide_index=True, width="stretch")
+    if source == "yfinance":
+        with st.expander("Dodaj własny ticker Yahoo Finance", icon=":material/add:"):
+            with st.form("custom_ticker_form", border=False):
+                symbol = st.text_input("Ticker Yahoo Finance", placeholder="np. XTB.WA", max_chars=32).strip().upper()
+                left, right = st.columns(2)
+                currency = left.selectbox("Waluta notowania", ["PLN", "USD", "EUR"], index=None,
+                                          placeholder="Wybierz walutę z Yahoo Finance")
+                asset_class = right.selectbox("Klasa aktywa", list(labels), index=list(labels).index("pl_equity"),
+                                              format_func=labels.get)
+                if st.form_submit_button("Sprawdź dane i dodaj do portfela"):
+                    known = catalog.get(symbol)
+                    if not re.fullmatch(r"[A-Z0-9^][A-Z0-9.^=-]{0,31}", symbol):
+                        st.error("Wpisz symbol z Yahoo Finance, np. XTB.WA.")
+                    elif symbol in s.portfolio.assets:
+                        st.info(f"{symbol} jest już w portfelu.")
+                    elif known:
+                        st.info(f"{symbol} jest w katalogu. Zaznacz go poniżej na liście instrumentów.")
+                    elif currency is None:
+                        st.error("Wybierz walutę notowania widoczną przy symbolu w Yahoo Finance.")
+                    else:
+                        new = s.model_copy(deep=True)
+                        item = CustomTicker(currency=currency, asset_class=asset_class)
+                        try:
+                            with st.spinner(f"Sprawdzam historię {symbol}…"):
+                                analytics.check_yahoo_ticker(symbol, item.currency, s.market.base_currency)
+                        except DataUnavailableError as exc:
+                            st.error(f"Nie udało się dodać {symbol}. Sprawdź symbol, walutę i dostęp do danych. {exc}")
+                        else:
+                            new.market.custom_tickers[symbol] = item
+                            assets = [*s.portfolio.assets, symbol]
+                            weights, _ = wz.keep_weights(s.portfolio.assets, s.portfolio.weights, assets)
+                            new.portfolio = new.portfolio.model_copy(update={"assets": assets, "weights": weights,
+                                                                             "method": OptimizationMethod.MANUAL, "preset": None})
+                            state.save(new, f"Dodano {symbol} i przeskalowano wagi portfela do 100%.")
+                            st.rerun()
     present_classes = [c for c in labels if c in set(option_class.values())]
     chosen_classes = st.pills("Klasy aktywów", present_classes, selection_mode="multi", default=present_classes,
                               format_func=labels.get, key="ui_pf_classes")

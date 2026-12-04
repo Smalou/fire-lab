@@ -165,6 +165,11 @@ class PortfolioConfig(_Base):
         return self
 
 
+class CustomTicker(_Base):
+    currency: Literal["PLN", "USD", "EUR"]
+    asset_class: Literal["global_equity", "us_equity", "europe_equity", "em_equity", "pl_equity", "bonds", "gold", "cash"]
+
+
 class MarketSettings(_Base):
     data_source: Literal["demo", "yfinance", "snapshot", "csv"] = "demo"
     base_currency: Literal["PLN", "USD", "EUR"] = "PLN"
@@ -174,6 +179,7 @@ class MarketSettings(_Base):
     risk_free_rate: float = Field(0.04, ge=-0.05, le=0.30)
     covariance_method: Literal["sample", "ledoit_wolf"] = "sample"
     benchmark: str | None = None
+    custom_tickers: dict[str, CustomTicker] = Field(default_factory=dict)
     history_inflation: float | None = Field(
         None, ge=-0.05, le=0.30,
         description="Average annual inflation (base currency) in the estimation window, used to turn historical nominal "

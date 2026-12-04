@@ -39,10 +39,13 @@ GOLD_IDS = {"demo": "SYN_GOLD", "yfinance": "GLD", "snapshot": "GLD"}
 
 
 @st.cache_data(show_spinner=False, ttl="12h", max_entries=24)
-def _load_market(source: str, assets: tuple[str, ...], base: str, csv_prices: pd.DataFrame | None, csv_name: str) -> MarketData:
+def _load_market(source: str, assets: tuple[str, ...], base: str, csv_prices: pd.DataFrame | None, csv_name: str,
+                 custom_currencies: dict[str, str] | None = None) -> MarketData:
     if source == "demo":
         return load_demo(list(assets))
     if source == "yfinance":
+        if custom_currencies:
+            return load_yfinance(list(assets), base, custom_currencies=custom_currencies)
         return load_yfinance(list(assets), base)
     if source == "snapshot":
         return load_snapshot(list(assets), base)
@@ -55,6 +58,12 @@ def _load_market(source: str, assets: tuple[str, ...], base: str, csv_prices: pd
 
 def clear_market_cache() -> None:
     _load_market.clear()
+
+
+def check_yahoo_ticker(ticker: str, currency: str, base: str) -> None:
+    data = _load_market("yfinance", (ticker,), base, None, "", {ticker: currency})
+    if ticker not in data.prices or data.prices[ticker].dropna().empty:
+        raise DataUnavailableError("Yahoo Finance nie zwróciło historii cen w wybranej walucie.")
 
 
 @st.cache_data(show_spinner=False, max_entries=64)
@@ -100,15 +109,18 @@ def get_context(s: Scenario) -> Context:
         return ctx
     m = s.market
     ds = st.session_state.get("csv_dataset")
+    custom = m.custom_tickers if m.data_source == "yfinance" else {}
+    currencies = {a: custom[a].currency for a in assets if a in custom}
     try:
         ctx.md = _load_market(m.data_source, tuple(assets), m.base_currency,
                               ds["prices"] if (m.data_source == "csv" and ds) else None,
-                              ds["name"] if (m.data_source == "csv" and ds) else "")
+                              ds["name"] if (m.data_source == "csv" and ds) else "", currencies or None)
     except DataUnavailableError as exc:
         ctx.error = str(exc)
         return ctx
-    ctx.classes = catalog.classes_for(assets, custom_classes())
-    ctx.currencies = catalog.currencies_for(assets, m.base_currency)
+    classes = custom_classes() if m.data_source == "csv" else {a: item.asset_class for a, item in custom.items()}
+    ctx.classes = catalog.classes_for(assets, classes)
+    ctx.currencies = catalog.currencies_for(assets, m.base_currency, currencies)
     ctx.check = check_coverage(ctx.md, assets, m.start_date, m.end_date)
     ctx.returns = ctx.md.common_returns(m.start_date, m.end_date)
     if not ctx.check.ok:
