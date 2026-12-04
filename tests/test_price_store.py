@@ -149,3 +149,12 @@ def test_load_yfinance_without_data_and_network_explains(tmp_path):
     y.fail = True
     with pytest.raises(DataUnavailableError, match="sync_market_db"):
         load_yfinance(["X"], "USD", store=PriceStore(tmp_path / "p.db"), downloader=y)
+
+
+def test_load_yfinance_converts_custom_ticker_currency(tmp_path):
+    y = FakeYahoo(["CUSTOM", "USDPLN=X"])
+    y.close["USDPLN=X"] = 4.0
+    data = load_yfinance(["CUSTOM"], "PLN", store=PriceStore(tmp_path / "p.db"), downloader=y,
+                         custom_currencies={"CUSTOM": "USD"})
+    local_prices = y.adj()["CUSTOM"].resample("ME").last()
+    assert data.prices["CUSTOM"].iloc[-1] == pytest.approx(local_prices.iloc[-1] * 4.0)

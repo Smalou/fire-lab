@@ -147,3 +147,49 @@ def test_household_scenario_end_to_end():
     assert "P(luki płynnościowej)" in vals
     at.switch_page("views/post_fire.py").run()
     _ok(_click(at, "Zapisz i porównaj strategie"))
+
+
+def test_backtest_adjusts_window_to_58_common_months(monkeypatch):
+    from services import analytics, state
+
+    original = analytics.get_context
+
+    def short_history(scenario):
+        ctx = original(scenario)
+        ctx.returns = ctx.returns.tail(58)
+        return ctx
+
+    at = AppTest.from_file(APP, default_timeout=300).run()
+    monkeypatch.setattr(analytics, "get_context", short_history)
+    at.switch_page("views/strategy_lab.py").run()
+    window = next(w for w in at.number_input if w.label == "Okno estymacji (mies.)")
+    assert window.value == window.max == 46
+    _ok(_click(at, "Uruchom backtest"))
+    sid = at.session_state[state.ACTIVE]
+    payload = at.session_state[state.RESULTS][(sid, "backtest")]["data"]
+    assert not payload["errors"] and len(payload["results"]) == 8
+    assert all(len(r.twr_returns) == 12 for r in payload["results"].values())
+
+
+def test_portfolio_adds_a_custom_yahoo_ticker(monkeypatch):
+    from core.models import CustomTicker, Scenario
+    from services import analytics, state
+
+    at = AppTest.from_file(APP, default_timeout=300).run()
+    sid = at.session_state[state.ACTIVE]
+    scenario = at.session_state[state.SCENARIOS][sid]
+    scenario.market.data_source = "yfinance"
+    seen = []
+    monkeypatch.setattr(analytics, "check_yahoo_ticker", lambda *args: seen.append(args))
+    monkeypatch.setattr(analytics, "get_context", lambda s: analytics.Context(s, error="Test bez danych rynkowych"))
+    at.switch_page("views/portfolio_builder.py").run()
+    next(w for w in at.text_input if w.label == "Ticker Yahoo Finance").set_value(" xtb.wa ")
+    next(w for w in at.selectbox if w.label == "Waluta notowania").set_value("PLN")
+    _click(at, "Sprawdź dane i dodaj do portfela")
+    assert not at.exception
+    saved = at.session_state[state.SCENARIOS][sid]
+    assert seen == [("XTB.WA", "PLN", saved.market.base_currency)]
+    assert saved.portfolio.assets[-1] == "XTB.WA"
+    assert sum(saved.portfolio.weights) == pytest.approx(1)
+    restored = Scenario.model_validate_json(saved.model_dump_json())
+    assert restored.market.custom_tickers["XTB.WA"] == CustomTicker(currency="PLN", asset_class="pl_equity")

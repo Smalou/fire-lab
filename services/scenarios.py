@@ -131,8 +131,12 @@ def remap_portfolio_to_source(s: Scenario, source: str) -> PortfolioConfig:
     defaults = catalog.default_portfolio(source)
     if source == "csv":
         return s.portfolio
-    current_classes = catalog.classes_for(s.portfolio.assets)
-    if all((catalog.get(a) and catalog.get(a).source == ("demo" if source == "demo" else "yfinance")) for a in s.portfolio.assets):
+    custom_classes = {a: item.asset_class for a, item in s.market.custom_tickers.items()}
+    current_classes = catalog.classes_for(s.portfolio.assets, custom_classes)
+    available = {i.id for i in catalog.instruments(source)}
+    if source == "yfinance":
+        available.update(custom_classes)
+    if all(a in available for a in s.portfolio.assets):
         return s.portfolio
     by_class = {catalog.get(a).asset_class: a for a in defaults}
     for inst in catalog.instruments(source):
