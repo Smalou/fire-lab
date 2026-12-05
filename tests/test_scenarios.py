@@ -11,6 +11,7 @@ def test_defaults_are_valid_and_distinct():
     assert [s.name for s in sc] == ["Przykład · Ostrożny", "Przykład · Zrównoważony", "Przykład · Wzrostowy",
                                     "Przykład · Dynamiczny", "Przykład · Rodzina z kontami"]
     for s in sc:
+        assert s.market.data_source == "yfinance"
         assert abs(sum(s.portfolio.weights) - 1) < 1e-9
     assert len({s.id for s in sc}) == 5
     assert sc[4].household.enabled and not sc[0].household.enabled
@@ -23,7 +24,7 @@ def test_example_portfolios_are_the_wizard_presets():
     sc = default_scenarios()
     for s, key in zip(sc, ("ostrozny", "zrownowazony", "wzrostowy", "dynamiczny")):
         assert s.portfolio.preset == key
-        assert dict(zip(s.portfolio.assets, s.portfolio.weights)) == pytest.approx(preset_portfolio(key, "demo"))
+        assert dict(zip(s.portfolio.assets, s.portfolio.weights)) == pytest.approx(preset_portfolio(key, "yfinance"))
     base = sc[0].model_dump(exclude={"id", "name", "description", "portfolio", "created_at", "updated_at"})
     for s in sc[1:4]:
         assert s.model_dump(exclude={"id", "name", "description", "portfolio", "created_at", "updated_at"}) == base
@@ -73,7 +74,17 @@ def test_weights_must_sum_to_one():
 
 
 def test_remap_to_yfinance_keeps_classes():
-    s = default_scenarios()[0]
+    s = default_scenarios("demo")[0]
     p = remap_portfolio_to_source(s, "yfinance")
     assert abs(sum(p.weights) - 1) < 1e-9
     assert all(not a.startswith("SYN_") for a in p.assets)
+
+def test_upgrade_only_untouched_demo_examples():
+    from services.scenarios import upgrade_demo_examples
+
+    old, edited, *_ = default_scenarios("demo")
+    edited.profile.monthly_contribution += 100
+    a, b = upgrade_demo_examples([old, edited])
+    assert a.id == old.id and a.market.data_source == "yfinance"
+    assert a.portfolio == default_scenarios()[0].portfolio
+    assert b is edited

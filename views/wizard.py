@@ -697,12 +697,12 @@ def portfolio_next_step(s: Scenario) -> None:
 # =========================================================================== live preview
 
 
-OFFLINE_SOURCES = ("demo", "snapshot", "csv")
+STORED_SOURCES = ("yfinance", "demo", "snapshot", "csv")
 
 
 def _market_return(dd: wz.WizardDraft) -> tuple[float | None, str]:
     """Geometric nominal return of the chosen portfolio from offline market data (same estimate the app uses later)."""
-    if BASE.market.data_source not in OFFLINE_SOURCES:
+    if BASE.market.data_source not in STORED_SOURCES:
         return None, "assumed"
     try:
         ctx = analytics.get_context(wz.build_scenario(dd, BASE))

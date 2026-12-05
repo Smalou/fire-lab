@@ -3,8 +3,8 @@
 Sources
 -------
 * ``demo``     – clearly labelled synthetic data shipped with the app (offline).
-* ``yfinance`` – Yahoo Finance (adjusted prices + dividends + FX), stored in SQLite by
-  ``services.price_store`` and refreshed incrementally; works offline on stored data.
+* ``yfinance`` – Yahoo Finance (adjusted prices + dividends + FX), read from a shared database (PostgreSQL on
+  deployments, SQLite in local development) and refreshed by an external sync.
 * ``snapshot`` – real Yahoo Finance data saved earlier by ``scripts/fetch_snapshot.py`` (offline).
 * ``csv``      – user-imported prices.
 
@@ -224,41 +224,38 @@ def prepare_monthly(
     return monthly, income, warnings
 
 
-def load_yfinance(assets: list[str], base: str, start=None, end=None, *, store=None, downloader=None,
+def load_yfinance(assets: list[str], base: str, *, store=None, downloader=None, refresh: bool = False,
                   force: bool = False, custom_currencies: dict[str, str] | None = None) -> MarketData:
-    """Yahoo Finance data served from the local SQLite store, refreshed incrementally.
-
-    New tickers are downloaded in full, known ones only from their last stored day. If Yahoo
-    cannot be reached the stored data is used and a warning says how old it is.
-    """
+    """Read shared Yahoo data. Network access is reserved for explicit ticker imports."""
     from services.price_store import PriceStore  # local import: price_store must not depend on this module
+    from services.sql import DB_ERRORS
 
     currencies = catalog.currencies_for(assets, base, custom_currencies)
     fx_needed = sorted({catalog.fx_ticker(c, base) for c in currencies.values() if c != base})
-    tickers = assets + fx_needed
-    store = store or PriceStore()
-    report = store.sync(tickers, downloader or download_yfinance, force=force)
-    info = store.info(tickers)
-    missing = [t for t in tickers if t not in info or not info[t].n_rows]
-    if missing:
-        why = next((report.failed[t] for t in missing if t in report.failed), "")
-        raise DataUnavailableError(
-            "Brak zapisanych danych Yahoo Finance dla: " + ", ".join(missing) + ". "
-            + (f"Pobranie nie powiodło się ({why}). " if why else "")
-            + "Połącz się z Internetem i odśwież dane albo uruchom: python scripts/sync_market_db.py"
-        )
-    raw = store.read(tickers)
+    tickers = list(dict.fromkeys(assets + fx_needed))
+    try:
+        store = store or PriceStore()
+        report = store.sync(tickers, downloader or download_yfinance, force=force) if refresh else None
+        info = store.info(tickers)
+        missing = [t for t in tickers if t not in info or not info[t].n_rows]
+        if missing:
+            why = next((report.failed[t] for t in missing if t in report.failed), "") if report else ""
+            raise DataUnavailableError(
+                "Brak notowań we wspólnej bazie Yahoo Finance dla: " + ", ".join(missing) + ". "
+                + ("Yahoo Finance nie zwróciło danych. " if why else "")
+                + "Wybierz instrument z zapisaną historią lub poczekaj na synchronizację bazy."
+            )
+        raw = store.read(tickers)
+    except DB_ERRORS as exc:
+        raise DataUnavailableError("Wspólna baza notowań Yahoo Finance jest niedostępna. Spróbuj ponownie później.") from exc
     adj = raw["Adj Close"][assets]
     fx = raw["Close"][fx_needed] if fx_needed else pd.DataFrame(index=adj.index)
     prices, income, warns = prepare_monthly(adj, raw["Close"][assets], raw["Dividends"][assets], fx, currencies, base)
     stamps = [i.fetched_at for i in info.values() if i.fetched_at is not None]
     retrieved = min(stamps) if stamps else datetime.now().replace(microsecond=0)
-    if report.failed:
-        last = max(info[t].last_day for t in report.failed if t in info)
-        warns.insert(0, "Nie udało się odświeżyć danych z Yahoo Finance – używam danych zapisanych w bazie "
-                        f"(ostatnie notowanie: {last:%d.%m.%Y}).")
-    return MarketData(prices, income, "yfinance",
-                      "Yahoo Finance (yfinance) – ceny skorygowane o dywidendy i splity, zapisane w lokalnej bazie",
+    if any(i.last_error for i in info.values()):
+        warns.insert(0, "Część serii nie odświeżyła się podczas ostatniej synchronizacji. Użyto zapisanych notowań.")
+    return MarketData(prices, income, "yfinance", "Yahoo Finance – notowania ze wspólnej bazy",
                       False, retrieved, base, warns)
 
 

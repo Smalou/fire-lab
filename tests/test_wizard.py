@@ -63,7 +63,7 @@ def test_risk_questionnaire_and_presets(base):
             w = wz.preset_portfolio(key, source)
             assert sum(w.values()) == pytest.approx(1.0) and len(w) >= 4
     s = wz.build_scenario(d, base)
-    assert s.portfolio.assets == list(wz.preset_portfolio("dynamiczny", "demo"))
+    assert s.portfolio.assets == list(wz.preset_portfolio("dynamiczny", "yfinance"))
 
 
 def test_events_from_templates(base):
@@ -184,7 +184,7 @@ def test_wizard_remembers_the_suggested_portfolio_and_why(base):
 def test_apply_preset_and_keep_weights(base):
     s = wz.apply_preset(base, "dynamiczny")
     assert s.portfolio.preset == "dynamiczny"
-    assert dict(zip(s.portfolio.assets, s.portfolio.weights)) == pytest.approx(wz.preset_portfolio("dynamiczny", "demo"))
+    assert dict(zip(s.portfolio.assets, s.portfolio.weights)) == pytest.approx(wz.preset_portfolio("dynamiczny", "yfinance"))
     w, kept = wz.keep_weights(["A", "B"], [0.75, 0.25], ["A", "C"])
     assert kept and w == pytest.approx([0.75 / 1.25, 0.5 / 1.25])
     w, kept = wz.keep_weights(["A"], [1.0], ["B", "C"])

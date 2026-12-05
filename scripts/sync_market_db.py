@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import pandas as pd  # noqa: E402
 
-from services import catalog  # noqa: E402
+from services import catalog, sql  # noqa: E402
 from services.market_data import SNAPSHOT_DIR, download_yfinance, snapshot_available  # noqa: E402
 from services.price_store import PriceStore  # noqa: E402
 
@@ -43,12 +43,16 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--force", action="store_true", help="odśwież nawet dane pobrane przed chwilą")
     ap.add_argument("--from-snapshot", action="store_true", help="wczytaj data/snapshot/ zamiast pobierać z Internetu")
+    ap.add_argument("--require-postgres", action="store_true", help="przerwij, jeśli nie skonfigurowano PostgreSQL")
     args = ap.parse_args()
+    if args.require_postgres and not sql.is_postgres_url(sql.resolve_target()):
+        ap.error("Skonfiguruj adres PostgreSQL w DATABASE_URL lub w .streamlit/secrets.toml.")
     store = PriceStore()
     if args.from_snapshot:
         from_snapshot(store)
         return
-    tickers = [i.id for i in catalog.instruments("yfinance")] + FX
+    custom = [t for t, info in store.info().items() if info.n_rows and info.source == "yfinance"]
+    tickers = list(dict.fromkeys([i.id for i in catalog.instruments("yfinance")] + FX + custom))
     print(f"Synchronizacja {len(tickers)} serii z Yahoo Finance do {store.describe()}…")
     rep = store.sync(tickers, download_yfinance, force=args.force)
     if rep.full:

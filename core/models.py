@@ -171,7 +171,7 @@ class CustomTicker(_Base):
 
 
 class MarketSettings(_Base):
-    data_source: Literal["demo", "yfinance", "snapshot", "csv"] = "demo"
+    data_source: Literal["demo", "yfinance", "snapshot", "csv"] = "yfinance"
     base_currency: Literal["PLN", "USD", "EUR"] = "PLN"
     start_date: date | None = None  # None == longest common history
     end_date: date | None = None

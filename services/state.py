@@ -25,7 +25,7 @@ from core.models import RESULT_DEPENDENCIES, Scenario
 from services import auth, persistence
 from services.auth import CurrentUser
 from services.sql import DB_ERRORS
-from services.scenarios import default_scenarios
+from services.scenarios import default_scenarios, upgrade_demo_examples
 
 SCENARIOS = "scenarios"
 ACTIVE = "active_scenario_id"
@@ -80,6 +80,8 @@ def _load_for(u: CurrentUser) -> None:
     res = persistence.load_scenarios(db, u.id)
     ss[LOAD_WARNINGS] = [f"Nie wczytano scenariusza „{n}” ({why})." for n, why in res.broken]
     items = res.scenarios
+    if any(s.market.data_source == "demo" for s in items):
+        items = upgrade_demo_examples(items)
     if not items:
         items = default_scenarios()
         for pos, s in enumerate(items):
@@ -174,7 +176,9 @@ def fingerprint(s: Scenario, kind: str) -> str:
         ds = st.session_state["csv_dataset"]
         fp += "|" + ds["name"] + "|" + ds.get("digest", "") + "|" + json.dumps(ds["classes"], sort_keys=True)
     if s.market.data_source == "yfinance":
-        fp += "|" + str(st.session_state.get("data_refreshed_at", ""))
+        from services.analytics import market_revision
+
+        fp += "|" + market_revision() + "|" + str(st.session_state.get("data_refreshed_at", ""))
     return fp
 
 

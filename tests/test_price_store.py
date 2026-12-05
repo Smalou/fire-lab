@@ -128,10 +128,11 @@ def test_offline_keeps_stored_data_and_records_error(store):
     assert store.info()["A"].n_rows == len(y.days)
 
 
-def test_load_yfinance_reads_from_store_and_works_offline(tmp_path):
-    store = PriceStore(tmp_path / "p.db")
+def test_load_yfinance_reads_from_store_and_works_offline(db_target):
+    store = PriceStore(db_target)
     y = FakeYahoo(["EUNL.DE", "EURPLN=X"])
     y.close["EURPLN=X"] = 4.3
+    store.sync(["EUNL.DE", "EURPLN=X"], y)
     md = load_yfinance(["EUNL.DE"], "PLN", store=store, downloader=y)
     assert md.source == "yfinance" and not md.warnings
     assert md.prices["EUNL.DE"].notna().sum() > 100
@@ -139,22 +140,26 @@ def test_load_yfinance_reads_from_store_and_works_offline(tmp_path):
     eur_month_end = y.adj()["EUNL.DE"].resample("ME").last()
     assert md.prices["EUNL.DE"].iloc[-1] == pytest.approx(eur_month_end.iloc[-1] * 4.3)
     y.fail = True
-    md2 = load_yfinance(["EUNL.DE"], "PLN", store=store, downloader=y, force=True)
+    store.sync(["EUNL.DE", "EURPLN=X"], y, force=True)
+    n_calls = len(y.calls)
+    md2 = load_yfinance(["EUNL.DE"], "PLN", store=PriceStore(db_target), downloader=y)
+    assert len(y.calls) == n_calls
     pd.testing.assert_frame_equal(md.prices, md2.prices)
-    assert "zapisanych w bazie" in md2.warnings[0]
+    assert "zapisanych notowań" in md2.warnings[0]
 
 
 def test_load_yfinance_without_data_and_network_explains(tmp_path):
     y = FakeYahoo(["X"])
     y.fail = True
-    with pytest.raises(DataUnavailableError, match="sync_market_db"):
+    with pytest.raises(DataUnavailableError, match="Brak notowań we wspólnej bazie"):
         load_yfinance(["X"], "USD", store=PriceStore(tmp_path / "p.db"), downloader=y)
+    assert not y.calls
 
 
 def test_load_yfinance_converts_custom_ticker_currency(tmp_path):
     y = FakeYahoo(["CUSTOM", "USDPLN=X"])
     y.close["USDPLN=X"] = 4.0
     data = load_yfinance(["CUSTOM"], "PLN", store=PriceStore(tmp_path / "p.db"), downloader=y,
-                         custom_currencies={"CUSTOM": "USD"})
+                         refresh=True, custom_currencies={"CUSTOM": "USD"})
     local_prices = y.adj()["CUSTOM"].resample("ME").last()
     assert data.prices["CUSTOM"].iloc[-1] == pytest.approx(local_prices.iloc[-1] * 4.0)

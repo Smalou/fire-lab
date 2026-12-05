@@ -27,18 +27,19 @@ APP_TAG = "FIRE Lab"
 EXAMPLE_PREFIX = "Przykład · "
 
 
-def _preset(profile: str) -> PortfolioConfig:
-    w = preset_portfolio(profile, "demo")
+def _preset(profile: str, source: str) -> PortfolioConfig:
+    w = preset_portfolio(profile, source)
     return PortfolioConfig(assets=list(w), weights=list(w.values()), preset=profile)
 
 
-def default_scenarios() -> list[Scenario]:
+def default_scenarios(source: str = "yfinance") -> list[Scenario]:
     """Examples: the same person with each of the wizard's four ready-made portfolios, plus a household with accounts.
 
     Keeping everything but the portfolio identical makes the comparison page show the effect of risk alone.
     """
     pension = [IncomeSource(name="Emerytura publiczna", monthly_amount=2_500, start_age=65)]
     examples = []
+    market = MarketSettings(data_source=source, benchmark="SYN_GLOBAL" if source == "demo" else "ACWI")
     for key in ("ostrozny", "zrownowazony", "wzrostowy", "dynamiczny"):
         rp = RISK_PROFILES[key]
         stocks = sum(v for k, v in rp.classes.items() if k.endswith("equity"))
@@ -48,8 +49,8 @@ def default_scenarios() -> list[Scenario]:
                          f"Portfel {rp.label.lower()} (akcje {round(stocks * 100)}%) – taki sam jak w kreatorze."),
             profile=InvestorProfile(current_age=32, fire_age=50, initial_capital=150_000, monthly_contribution=4_000),
             fire=FireSettings(swr=0.04, incomes=pension),
-            portfolio=_preset(key),
-            market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
+            portfolio=_preset(key, source),
+            market=market.model_copy(deep=True),
         ))
     household = Scenario(
         name=EXAMPLE_PREFIX + "Rodzina z kontami",
@@ -58,8 +59,8 @@ def default_scenarios() -> list[Scenario]:
                                 monthly_expenses=11_000, monthly_contribution=3_000, retirement_monthly_expenses=9_500),
         fire=FireSettings(swr=0.04, incomes=[IncomeSource(name="Emerytura publiczna", monthly_amount=2_500, start_age=65),
                                              IncomeSource(name="Emerytura małżonka", monthly_amount=2_200, start_age=66)]),
-        portfolio=_preset("wzrostowy"),
-        market=MarketSettings(data_source="demo", benchmark="SYN_GLOBAL"),
+        portfolio=_preset("wzrostowy", source),
+        market=market.model_copy(deep=True),
         household=HouseholdSettings.model_validate({
             "enabled": True, "joint_planning": True, "spouse_age": 34, "main_account_basis_share": 0.8,
             "accounts": [
@@ -76,6 +77,21 @@ def default_scenarios() -> list[Scenario]:
         }),
     )
     return [*examples, household]
+
+
+def upgrade_demo_examples(items: list[Scenario]) -> list[Scenario]:
+    """Move untouched starter examples to Yahoo while preserving IDs and edited scenarios."""
+    examples = {s.name: s for s in default_scenarios("demo")}
+    yahoo = {s.name: s for s in default_scenarios()}
+    exclude = {"id", "created_at", "updated_at"}
+    migrated = []
+    for s in items:
+        old = examples.get(s.name)
+        if old is not None and s.updated_at == s.created_at and s.model_dump(exclude=exclude) == old.model_dump(exclude=exclude):
+            new = yahoo[s.name]
+            s = s.model_copy(update={"portfolio": new.portfolio, "market": new.market})
+        migrated.append(s)
+    return migrated
 
 
 def clone(s: Scenario, name: str | None = None) -> Scenario:

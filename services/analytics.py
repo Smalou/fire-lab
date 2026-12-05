@@ -22,7 +22,8 @@ from core.returns import arithmetic_to_geometric, nominal_to_real
 from core.risk import var_es
 from core.simulation import ReturnModelSpec, horizon_returns, simulate_portfolio_returns, simulate_weighted_returns
 from core.withdrawal import decumulation_plan, run_decumulation, strategy_variants
-from services import catalog
+from services import catalog, sql
+from services.price_store import PriceStore
 from services.market_data import (
     DataCheck,
     DataUnavailableError,
@@ -38,9 +39,21 @@ SENSITIVITY_PATHS = 1000
 GOLD_IDS = {"demo": "SYN_GOLD", "yfinance": "GLD", "snapshot": "GLD"}
 
 
+@st.cache_data(show_spinner=False, ttl=60, max_entries=4)
+def _market_revision(target: str) -> str:
+    try:
+        return PriceStore(target).revision()
+    except sql.DB_ERRORS:
+        return "unavailable"
+
+
+def market_revision() -> str:
+    return _market_revision(str(sql.resolve_target()))
+
+
 @st.cache_data(show_spinner=False, ttl="12h", max_entries=24)
 def _load_market(source: str, assets: tuple[str, ...], base: str, csv_prices: pd.DataFrame | None, csv_name: str,
-                 custom_currencies: dict[str, str] | None = None) -> MarketData:
+                 custom_currencies: dict[str, str] | None = None, revision: str = "") -> MarketData:
     if source == "demo":
         return load_demo(list(assets))
     if source == "yfinance":
@@ -58,10 +71,15 @@ def _load_market(source: str, assets: tuple[str, ...], base: str, csv_prices: pd
 
 def clear_market_cache() -> None:
     _load_market.clear()
+    _market_revision.clear()
 
 
 def check_yahoo_ticker(ticker: str, currency: str, base: str) -> None:
-    data = _load_market("yfinance", (ticker,), base, None, "", {ticker: currency})
+    try:
+        data = load_yfinance([ticker], base, custom_currencies={ticker: currency})
+    except DataUnavailableError:
+        data = load_yfinance([ticker], base, refresh=True, custom_currencies={ticker: currency})
+        _market_revision.clear()
     if ticker not in data.prices or data.prices[ticker].dropna().empty:
         raise DataUnavailableError("Yahoo Finance nie zwróciło historii cen w wybranej walucie.")
 
@@ -114,7 +132,8 @@ def get_context(s: Scenario) -> Context:
     try:
         ctx.md = _load_market(m.data_source, tuple(assets), m.base_currency,
                               ds["prices"] if (m.data_source == "csv" and ds) else None,
-                              ds["name"] if (m.data_source == "csv" and ds) else "", currencies or None)
+                              ds["name"] if (m.data_source == "csv" and ds) else "", currencies or None,
+                              market_revision() if m.data_source == "yfinance" else "")
     except DataUnavailableError as exc:
         ctx.error = str(exc)
         return ctx
@@ -165,7 +184,8 @@ def _gold_returns(ctx: Context, ds: dict | None) -> tuple[pd.Series | None, str 
             return None, None
         try:
             md = _load_market(src, (gid,), s.market.base_currency,
-                              ds["prices"] if (src == "csv" and ds) else None, ds["name"] if (src == "csv" and ds) else "")
+                              ds["prices"] if (src == "csv" and ds) else None, ds["name"] if (src == "csv" and ds) else "",
+                              revision=market_revision() if src == "yfinance" else "")
         except DataUnavailableError:
             return None, None
         if gid not in md.returns.columns:
