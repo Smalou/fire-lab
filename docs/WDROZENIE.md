@@ -32,9 +32,19 @@ python scripts/copy_sqlite_to_postgres.py --market-only
 Profile kopiują się tylko do pustej bazy, więc skrypt niczego nie nadpisze. Zamiast `export` możesz
 wpisać adres do `.streamlit/secrets.toml` (`DATABASE_URL = "..."` na samej górze pliku).
 
-**Yahoo Finance bywa blokowane na serwerach chmurowych.** Wtedy notowania najlepiej pobierać z własnego
-komputera prosto do Neon: `python scripts/sync_market_db.py` z ustawionym `DATABASE_URL`. Aplikacja
-w chmurze od razu korzysta z tych danych.
+## Zasilenie wspólnej bazy notowaniami
+
+Przed udostępnieniem aplikacji uruchom poniższe polecenie z adresem tego samego Postgresa, którego używa wdrożenie.
+Najlepiej wykonać je na komputerze z dostępem do Yahoo Finance.
+
+```bash
+python scripts/sync_market_db.py --require-postgres
+```
+
+Skrypt pobiera pełną historię brakujących serii, a przy kolejnych uruchomieniach pobiera brakujące dni.
+Wynik polecenia zawiera status poszczególnych tickerów. Aplikacja domyślnie czyta wspólne dane z bazy,
+więc brakujące serie trzeba uzupełnić przed udostępnieniem. Przycisk **Odśwież** w aplikacji ponownie
+odczytuje Postgresa.
 
 ## 3. Aplikacja na Streamlit Community Cloud
 

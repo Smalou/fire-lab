@@ -16,7 +16,21 @@ if str(ROOT) not in sys.path:
 @pytest.fixture(autouse=True, scope="session")
 def _isolated_database(tmp_path_factory):
     """Never touch data/fire_lab.db from tests."""
+    from services import catalog
+    from services.price_store import PriceStore
+
     os.environ["FIRE_LAB_DB"] = str(tmp_path_factory.mktemp("db") / "fire_lab_test.db")
+    demo = pd.read_csv(ROOT / "data/demo/synthetic_monthly_prices.csv", index_col=0, parse_dates=True)
+    by_class = {i.asset_class: i.id for i in catalog.instruments("demo")}
+    prices = pd.DataFrame({
+        i.id: demo[by_class.get(i.asset_class, "SYN_GLOBAL")]
+        for i in catalog.instruments("yfinance")
+    })
+    for currency in ("USD", "EUR", "PLN"):
+        for base in ("USD", "EUR", "PLN"):
+            if currency != base:
+                prices[catalog.fx_ticker(currency, base)] = 1.0
+    PriceStore().import_frames({"Adj Close": prices, "Close": prices, "Dividends": prices * 0}, list(prices))
     yield
 
 

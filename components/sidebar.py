@@ -14,12 +14,11 @@ from components.theme import ICONS
 from services import auth, catalog, state
 from services.analytics import clear_market_cache
 from services.market_data import DataUnavailableError, parse_price_csv, snapshot_available
-from services.price_store import PriceStore
 from services.scenarios import remap_portfolio_to_source
 
 SOURCE_LABELS = {
+    "yfinance": "Yahoo Finance – wspólna baza notowań",
     "demo": "Demo – dane syntetyczne (offline)",
-    "yfinance": "Yahoo Finance – zapis w bazie, odświeżanie przyrostowe",
     "snapshot": "Yahoo Finance – zapisana migawka (offline)",
     "csv": "Import własnego pliku CSV",
 }
@@ -38,9 +37,7 @@ def data_settings_dialog() -> None:
     st.caption("Zmiana tych ustawień oznacza wcześniejsze wyniki jako nieaktualne.")
     source = st.radio("Źródło danych", list(SOURCE_LABELS), index=list(SOURCE_LABELS).index(m.data_source),
                       format_func=SOURCE_LABELS.get, horizontal=False, key="ui_ds_source",
-                      help="W trybie demo dane są syntetyczne i wyraźnie oznaczone. Dane z Yahoo Finance są zapisywane w lokalnej "
-                           "bazie SQLite – pierwsze pobranie wymaga Internetu, później dociągane są tylko nowe notowania, "
-                           "a bez sieci aplikacja korzysta z zapisanych danych.")
+                      help="W trybie demo dane są syntetyczne i wyraźnie oznaczone. Notowania Yahoo Finance są odczytywane ze wspólnej bazy aktualizowanej poza aplikacją.")
     if source == "snapshot" and not snapshot_available():
         st.warning("Brak migawki. Uruchom `python scripts/fetch_snapshot.py` na komputerze z dostępem do Internetu.")
     if source == "csv":
@@ -237,11 +234,10 @@ def render_sidebar() -> None:
         with st.container(horizontal=True, gap="small"):
             if st.button("Dane", icon=ICONS["settings"], help="Źródło danych, okres, waluta, stopa wolna od ryzyka"):
                 data_settings_dialog()
-            if st.button("Odśwież", icon=ICONS["refresh"], help="Wyczyść cache i dociągnij nowe notowania z Yahoo Finance"):
+            if st.button("Odśwież", icon=ICONS["refresh"], help="Wczytaj ponownie dane zapisane w bazie"):
                 clear_market_cache()
-                PriceStore().expire()
                 st.session_state["data_refreshed_at"] = pd.Timestamp.now()
-                st.toast("Wyczyszczono cache danych – zostaną pobrane ponownie.", icon=ICONS["refresh"])
+                st.toast("Dane zostaną ponownie odczytane ze źródła.", icon=ICONS["refresh"])
         if st.session_state.get("data_refreshed_at") is not None:
             st.caption(f"Ostatnie ręczne odświeżenie: {fmt_datetime(st.session_state['data_refreshed_at'])}")
         from components.wizard_ui import sidebar_nudge

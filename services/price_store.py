@@ -149,6 +149,11 @@ class PriceStore:
             for r in rows
         }
 
+    def revision(self) -> str:
+        """Latest successful import or refresh, used to invalidate app caches."""
+        with self.connect() as con:
+            return con.execute("SELECT MAX(fetched_at) FROM market_series").fetchone()[0] or ""
+
     def expire(self, tickers: Iterable[str] | None = None) -> None:
         """Make the next ``sync`` contact Yahoo even if the data was refreshed recently."""
         with self.connect() as con:
